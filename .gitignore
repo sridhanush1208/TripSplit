@@ -39,3 +39,15 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+!.env.example
+
+# firebase
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+*service-account*.json
+.firebase/
+
+# local only
+/Problem Statement/
+/.claude/

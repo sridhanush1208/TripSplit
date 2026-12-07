@@ -1,36 +1,264 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TripSplit
 
-## Getting Started
+**Plan the route. Split the bill. Settle in seconds.**
 
-First, run the development server:
+TripSplit is a collaborative group-trip planner. A group plans a multi-stop route with a travel mode for every leg, invites friends who may join late or leave early, tracks shared expenses as the trip happens, and ends with a fair, automatic analysis and the **minimum number of payments** to settle up.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Built solo for the **GDG IIT Patna × Hack2Skill** hackathon (7–8 Dec 2026).
+
+- **Live app:** _add your Vercel URL here_
+- **One-click demo:** open the live app and press **Try the Rajasthan demo**. It creates your own private copy of the brief's sample trip (Aman, Riya, Karan; Neha joins on Day 4), so evaluators never overwrite each other.
+- **Proof page:** `/lab` (Edge-Case Lab) runs every Section 5 scenario live in the browser.
+
+![Route planner](docs/screenshots/route.jpg)
+
+---
+
+## Contents
+1. [Features](#features)
+2. [How the money logic works](#how-the-money-logic-works)
+3. [Extra features](#extra-features-beyond-the-brief)
+4. [Tech stack & architecture](#tech-stack--architecture)
+5. [Run it locally](#run-it-locally)
+6. [Environment variables](#environment-variables)
+7. [Deploy](#deploy)
+8. [Testing](#testing)
+9. [Screenshots](#screenshots)
+10. [Open-source libraries](#open-source-libraries-and-boilerplate)
+
+---
+
+## Features
+
+### Trip & group management
+- Create a trip with name, origin, destination, dates and base currency (₹ by default).
+- Invite with a **shareable link, 6-character join code or QR code** (plus the phone's native share sheet).
+- People can join an ongoing trip at any time; the **exact join time is recorded**.
+- Admins can mark someone as **left from a given time** (or set a future leave time); they are not charged for later expenses.
+- Two roles: **Trip Admin** (members, join/leave times, settings, close/reopen trip) and **Member**. A trip always keeps at least one Admin.
+- Admins can add **people without the app** (placeholder members) so their costs are still tracked.
+- **Real-time sync:** every screen listens to Firestore, so changes by one person appear on everyone's screen instantly, no refresh needed.
+
+### Route planning with multiple stops
+- Origin, destination and **any number of stops** in between.
+- **Add a stop anywhere** ("Add stop here" between any two stops, or before the origin / after the destination), edit, remove, and **drag to reorder**.
+- A **travel mode for every leg**: car/cab, bus, train, flight, bike/two-wheeler, walking (+ ferry, other). Each leg can use a different mode.
+- Each stop has planned arrival/departure time, **computed stay duration**, and notes.
+- When a stop is inserted between two others, the two new legs inherit the old leg's mode, and the old leg is removed: all in **one transaction**, so the route can never be half-updated.
+- Route map (OpenStreetMap) with numbered stops and legs coloured by travel mode, plus distance/time estimates per leg.
+
+### Expense tracking
+- Add an expense in a few taps: amount → title → category → who paid → who shares it. Remembers your last payer and category.
+- Categories: stay, food, transport, activities, shopping, other.
+- Split types: **Equal** and **Exact amounts** (required), plus **Shares** (e.g. 2:1:1) and **Percent**.
+- **Fixed / pre-booked costs** (hotel, cab, rental, tickets) can be entered up front with exactly who must pay.
+- **Late-joiner / early-leaver rule** with an Admin-only override (details below).
+- Live preview of each person's share while you type; exact splits show "₹50 left to assign" until they add up.
+
+### Live balances
+- Each person's running net balance (is owed / owes), with paid vs consumed.
+- **Time slider**: see everyone's balance at the end of any day of the trip.
+- **"Why this balance"**: tap a person to see every expense that contributed to their number.
+
+### End-of-trip analysis & settlement
+When the Admin closes the trip (a live preview is available any time):
+- Total trip cost, average per person, per-day spend, top payer.
+- **Paid vs consumed** per person (chart + table).
+- **Category breakdown** (donut chart).
+- **Day-wise trend** (daily bars + running total line).
+- Spending by stop.
+- **Settlement plan**: exactly who pays whom and how much, using the minimum number of payments, with a "N debts → M payments" summary. Payments can be marked as paid (and undone).
+- Export to **CSV** and **Print / PDF**.
+
+---
+
+## How the money logic works
+
+All money logic lives in [`src/domain/`](src/domain) as pure, deterministic TypeScript. The **same code** runs on the server (authoritative), in the browser (instant previews), in the `/lab` page and in the unit tests. **No LLM is involved in any calculation.**
+
+### Integer money and exact rounding
+- Every amount is stored as **integer minor units** (paise). There are no floating-point amounts anywhere.
+- Splits use the **largest-remainder method** ([`split.ts`](src/domain/split.ts)): everyone first gets `floor(total × weight / totalWeight)`, then the few leftover paise go one at a time to the largest remainders, ties broken by **join order**. Shares therefore always add up **exactly** to the total. Example: ₹100 ÷ 3 = ₹33.34 + ₹33.33 + ₹33.33.
+- Exact splits must add up to the total or the server rejects them.
+
+### Late joiners and early leavers ([`eligibility.ts`](src/domain/eligibility.ts))
+- Every expense has a **date and time** (`occurredAt`). Each member has `joinedAt` and optionally `leftAt`.
+- A member is included **by default** only when `joinedAt ≤ occurredAt < leftAt`. This uses **timestamps, not calendar days**: if Neha joins at 14:00 on Day 4, a 10:00 breakfast that day excludes her and a 19:00 dinner includes her.
+- In the expense form, people outside their window are greyed out with "Joined 5 Dec, 2:00 pm" / "Left …". **Only a Trip Admin can tick them**; the server enforces this and records the inclusion as an override (shown with an "Override" badge).
+- **Saved shares are history.** When an expense is saved, each person's final share is stored with it (`sharesMinor`). Later membership changes never silently rewrite old expenses. If an Admin marks someone as left from a past time, the app lists the saved expenses that still include them so the Admin can decide to edit them.
+- Times are stored in UTC and shown in the trip's timezone.
+
+### Balances ([`balances.ts`](src/domain/balances.ts))
+`net = total paid − total consumed (sum of the person's saved shares)`. Positive means the person is owed money. The payer's own share cancels out automatically, so nobody "owes themselves". Recorded settle-up payments are included.
+
+### Settlement / debt simplification ([`settle.ts`](src/domain/settle.ts))
+1. Compute everyone's net balance. Circular debts (A→B→C→A) already cancel out here.
+2. **Exact minimum:** the fewest payments equals *(people with a non-zero balance) − (the maximum number of disjoint groups whose balances sum to zero)*. A bitmask dynamic program finds that maximum exactly.
+3. Inside each zero-sum group, the largest debtor pays the largest creditor until the group is settled (exactly `size − 1` payments, which is optimal for such a group).
+4. The exact search runs whenever **16 or fewer** people have a non-zero balance and the plan is labelled **"Minimum payments"**. For bigger groups the app uses the greedy method alone and labels the result **"Simplified settlement"**, so the claim always matches the algorithm.
+
+Known-answer check: debtors owe ₹8, ₹7, ₹3 and creditors are owed ₹10, ₹8. The exact method finds **3** payments (₹7 + ₹3 → the ₹10 creditor; ₹8 → the ₹8 creditor); the usual largest-first greedy needs **4**.
+
+### Concurrency (two people editing at once)
+- Every stop, leg and expense is its own document, so edits to different items never collide.
+- Every edit carries the version it started from. If someone else saved first, the server rejects the stale write (HTTP 409) and the form shows **the latest saved version next to your preserved draft**: *Use their version* or *Keep my draft*. Nothing is silently overwritten.
+- Route inserts, deletes and reorders update the stop order **and all affected legs in a single Firestore transaction**. Stop order uses fractional indexing, so inserting between two stops never renumbers the rest.
+
+### Security
+- The browser can **only read** trips it belongs to ([`firestore.rules`](firestore.rules)). **All writes go through the Next.js API**, which verifies the Firebase ID token, checks membership and role, validates input with Zod, runs the domain logic and commits in a transaction.
+
+---
+
+## Extra features (beyond the brief)
+All of these work on the deployed site:
+
+1. **Real-time collaboration**: live Firestore listeners on every screen (the brief's bonus over refresh-based sync).
+2. **Route map**: OpenStreetMap with numbered stops and legs coloured by travel mode (dashed for flights/walks), plus distance and travel-time estimates per leg and for the whole route.
+3. **Place search with autocomplete** (Photon / OpenStreetMap, no API key). If the geocoder is unavailable, typed names still work.
+4. **One-click private demo** of the brief's Rajasthan scenario for every visitor.
+5. **Edge-Case Lab (`/lab`)**: runs the Section 5 scenarios and the Rajasthan release test live, showing the numbers.
+6. **Provably minimal settlement** with honest labelling ("Minimum payments" vs "Simplified settlement") and a "debts → payments" summary.
+7. **Settle-up tracking**: mark suggested payments as paid (and undo); balances update for everyone.
+8. **Balance time slider** and **"Why this balance"** breakdown per person.
+9. **Shares and percent splits** in addition to equal and exact.
+10. **Conflict-safe editing**: latest version shown next to your preserved draft.
+11. **Activity feed**: who added, edited, joined, moved a stop or changed a travel mode.
+12. **QR-code invites** and native share sheet.
+13. **People without the app** (placeholder members) managed by the Admin.
+14. **Membership-change warning**: lists saved expenses affected when an Admin changes someone's join/leave time.
+15. **Spending by stop** chart (expenses can be linked to a stop).
+16. **CSV export** and **print-friendly PDF** summary.
+17. Google sign-in **or** guest sign-in with just a name.
+
+---
+
+## Tech stack & architecture
+
+| Layer | Choice |
+|---|---|
+| Framework | Next.js 16 (App Router) + TypeScript (strict) |
+| UI | Tailwind CSS v4, custom design system, lucide icons, Plus Jakarta Sans |
+| Database | Cloud Firestore (real-time listeners, transactions) |
+| Auth | Firebase Authentication: Google + Anonymous (guest with display name) |
+| Server | Next.js Route Handlers + Firebase Admin SDK |
+| Validation | Zod |
+| Charts | Recharts |
+| Map | Leaflet + react-leaflet + OpenStreetMap tiles; Photon geocoding |
+| Drag & drop | @dnd-kit |
+| Ordering | fractional-indexing |
+| Tests | Vitest (unit + end-to-end API against Firebase emulators) |
+| Hosting | Vercel (functions in Mumbai, `bom1`) |
+
+```
+Browser (React client)                       Vercel (Next.js API routes)               Firestore
+┌────────────────────────────┐  ID token   ┌───────────────────────────────────┐     ┌──────────────┐
+│ UI + domain previews       │ ──────────▶ │ verify token → check member/admin │ ──▶ │ trips/{id}   │
+│ onSnapshot listeners  ◀────┼─────────────┼── Zod → domain logic → transaction│     │  members/    │
+└────────────────────────────┘ live reads  │   with version check              │     │  stops/      │
+                                           └───────────────────────────────────┘     │  legs/       │
+                                                                                     │  expenses/   │
+                                                                                     │  activity/   │
+                                                                                     └──────────────┘
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Key folders:
+```
+src/domain/          pure money, eligibility, settlement, route and time logic (+ tests, scenarios)
+src/app/api/         route handlers: trips, join, members, stops, legs, expenses, settlements, demo
+src/lib/server/      auth wrapper, transactions, demo seeder
+src/components/trip/ route planner, expense sheet, balances, settlement, map, invite
+src/app/lab/         Edge-Case Lab page
+e2e/                 end-to-end API test of the Rajasthan scenario
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Run it locally
 
-## Learn More
+Requirements: Node.js 20+, Java 11+ (only for the Firebase emulators).
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm install
+cp .env.example .env.local
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+**Option A: no Firebase project needed (emulators).** Put this in `.env.local`:
+```
+NEXT_PUBLIC_FIREBASE_API_KEY=demo-key
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=demo-tripsplit.firebaseapp.com
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-tripsplit
+NEXT_PUBLIC_FIREBASE_APP_ID=demo-app
+FIREBASE_PROJECT_ID=demo-tripsplit
+NEXT_PUBLIC_USE_EMULATORS=true
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099
+```
+then in two terminals:
+```bash
+npm run emulators
+npm run dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+**Option B: a real Firebase project.** Fill `.env.local` from your Firebase project (see below) and run `npm run dev`.
 
-## Deploy on Vercel
+Open http://localhost:3000.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Environment variables
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+See [`.env.example`](.env.example). No secrets are committed.
+
+| Variable | Where it comes from | Exposed to browser? |
+|---|---|---|
+| `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID` | Firebase console → Project settings → Your apps → Web app | Yes (public by design) |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firebase console → Project settings → Service accounts → Generate new private key | **No, server only** |
+| `NEXT_PUBLIC_USE_EMULATORS`, `FIRESTORE_EMULATOR_HOST`, `FIREBASE_AUTH_EMULATOR_HOST` | Local development only | – |
+
+## Deploy
+
+1. **Firebase** (free Spark plan): create a project → Firestore (production mode, `asia-south1`) → Authentication: enable **Google** and **Anonymous** → add a Web app → generate a service-account key.
+2. **Firestore rules:** paste [`firestore.rules`](firestore.rules) into Firestore → Rules and publish (or `npx firebase deploy --only firestore:rules --project <id>`).
+3. **Vercel:** import the GitHub repo, add the environment variables above (paste `FIREBASE_PRIVATE_KEY` exactly as in the JSON file, with `\n`), deploy.
+4. **Firebase → Authentication → Settings → Authorized domains:** add your `*.vercel.app` domain so Google sign-in works.
+
+---
+
+## Testing
+
+```bash
+npm test            # 19 unit tests: every Section 5 scenario + the Rajasthan release test
+npm run test:e2e    # 16 end-to-end API checks against the running app + emulators
+npm run lint
+npm run typecheck
+```
+
+**Rajasthan release test** (unit, end-to-end API, and manual on a phone):
+
+| Check | Expected |
+|---|---|
+| Total trip cost | ₹12,600 |
+| Net balances | Aman +₹4,900 · Riya −₹1,700 · Karan −₹2,900 · Neha −₹300 |
+| Settlement ("Minimum payments") | Karan → Aman ₹2,900 · Riya → Aman ₹1,700 · Neha → Aman ₹300 |
+| Neha | Charged only ₹300 for the scooter, nothing for the hotel or Day 2 dinner |
+| Route after Day 3 | Delhi → Jaipur → Ajmer → Pushkar → Udaipur, legs train / cab / cab / bus |
+
+The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments.
+
+**Two-session manual test** (live URL): open the same trip in two browsers (e.g. one normal, one private window as a guest who joined by code). Insert a stop and change a travel mode in one: the other updates instantly. Edit the same expense in both and save both: the second shows the conflict panel with your draft preserved.
+
+---
+
+## Screenshots
+
+| Landing | Route planner | Balances & settlement |
+|---|---|---|
+| ![](docs/screenshots/landing.jpg) | ![](docs/screenshots/route.jpg) | ![](docs/screenshots/balances.jpg) |
+
+| Summary charts | Phone: expenses | Phone: split with late joiner | Phone: Edge-Case Lab |
+|---|---|---|---|
+| ![](docs/screenshots/summary.jpg) | ![](docs/screenshots/mobile-expenses.jpg) | ![](docs/screenshots/mobile-split.jpg) | ![](docs/screenshots/mobile-lab.jpg) |
+
+---
+
+## Open-source libraries and boilerplate
+
+Project scaffolded with `create-next-app`. Libraries used (all open source): Next.js, React, Tailwind CSS, Firebase JS SDK, Firebase Admin SDK, firebase-tools (emulators), Zod, Recharts, Leaflet, react-leaflet, @dnd-kit, fractional-indexing, nanoid, qrcode, sonner, lucide-react, clsx, tailwind-merge, Vitest, cross-env. Map data © OpenStreetMap contributors; geocoding by Photon (komoot).

@@ -1,0 +1,268 @@
+/**
+ * End-to-end API test: the Rajasthan release scenario plus Section 5 permission / conflict cases,
+ * run against the real Next.js API and Firebase emulators with four separate signed-in users.
+ *
+ *   npm run emulators          (terminal 1)
+ *   npm run dev                (terminal 2, with NEXT_PUBLIC_USE_EMULATORS=true)
+ *   npm run test:e2e           (terminal 3)
+ */
+import { beforeAll, describe, expect, it } from "vitest";
+import { computeBalances, netMap } from "../src/domain/balances";
+import { settle } from "../src/domain/settle";
+import { fromLocalInput } from "../src/domain/time";
+import type { Expense } from "../src/domain/types";
+
+const BASE = process.env.E2E_BASE_URL ?? "http://localhost:3000";
+const AUTH = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key";
+const FS = "http://127.0.0.1:8080/v1/projects/demo-tripsplit/databases/(default)/documents";
+const TZ = "Asia/Kolkata";
+const at = (s: string) => fromLocalInput(s, TZ);
+
+type User = { name: string; token: string; uid: string };
+
+async function signUp(name: string): Promise<User> {
+  const r = await fetch(AUTH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ returnSecureToken: true, displayName: name }) });
+  const j = await r.json();
+  return { name, token: j.idToken, uid: j.localId };
+}
+
+async function call(u: User | null, method: string, path: string, body?: unknown) {
+  const r = await fetch(BASE + path, {
+    method,
+    headers: { "content-type": "application/json", ...(u ? { authorization: `Bearer ${u.token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.status, json: await r.json().catch(() => ({})) };
+}
+
+type FsValue = { stringValue?: string; integerValue?: string; doubleValue?: number; booleanValue?: boolean; nullValue?: null; arrayValue?: { values?: FsValue[] }; mapValue?: { fields?: Record<string, FsValue> } };
+function decode(v: FsValue): unknown {
+  if ("stringValue" in v) return v.stringValue;
+  if ("integerValue" in v) return Number(v.integerValue);
+  if ("doubleValue" in v) return v.doubleValue;
+  if ("booleanValue" in v) return v.booleanValue;
+  if ("nullValue" in v) return null;
+  if (v.arrayValue) return (v.arrayValue.values ?? []).map(decode);
+  if (v.mapValue) return Object.fromEntries(Object.entries(v.mapValue.fields ?? {}).map(([k, x]) => [k, decode(x)]));
+  return undefined;
+}
+async function list<T>(path: string): Promise<T[]> {
+  const r = await fetch(`${FS}/${path}?pageSize=300`, { headers: { authorization: "Bearer owner" } });
+  const j = await r.json();
+  return (j.documents ?? []).map((d: { name: string; fields: Record<string, FsValue> }) => ({
+    id: d.name.split("/").pop(),
+    ...Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [k, decode(v)])),
+  })) as T[];
+}
+
+type Stop = { id: string; name: string; order: string };
+type Leg = { id: string; fromId: string; toId: string; mode: string };
+const orderedStops = async (tripId: string) => (await list<Stop>(`trips/${tripId}/stops`)).sort((a, b) => (a.order < b.order ? -1 : 1));
+
+let aman: User, riya: User, karan: User, neha: User, stranger: User;
+let tripId = "";
+let code = "";
+const ids: Record<string, string> = {};
+
+beforeAll(async () => {
+  [aman, riya, karan, neha, stranger] = await Promise.all(["Aman", "Riya", "Karan", "Neha", "Stranger"].map(signUp));
+});
+
+describe("Rajasthan release test (live API + emulators)", () => {
+  it("Aman creates the trip and is Admin", async () => {
+    const r = await call(aman, "POST", "/api/trips", {
+      name: "Rajasthan Trip",
+      origin: { name: "Delhi", lat: 28.61, lng: 77.2 },
+      destination: { name: "Udaipur", lat: 24.58, lng: 73.71 },
+      startDate: "2026-12-01",
+      endDate: "2026-12-06",
+      baseCurrency: "INR",
+      timezone: TZ,
+      displayName: "Aman",
+    });
+    expect(r.status).toBe(200);
+    tripId = r.json.tripId;
+    code = r.json.joinCode;
+    expect(code).toMatch(/^[A-Z0-9]{6}$/);
+  });
+
+  it("rejects unauthenticated and non-member access", async () => {
+    expect((await call(null, "POST", `/api/trips/${tripId}/expenses`, {})).status).toBe(401);
+    expect((await call(stranger, "POST", `/api/trips/${tripId}/stops`, { name: "X", afterStopId: null })).status).toBe(403);
+  });
+
+  it("Riya, Karan and Neha join via the code; join time is recorded", async () => {
+    for (const u of [riya, karan, neha]) {
+      const r = await call(u, "POST", `/api/join/${code}`, { displayName: u.name });
+      expect(r.status).toBe(200);
+    }
+    const members = await list<{ id: string; joinedAt: number; role: string }>(`trips/${tripId}/members`);
+    expect(members).toHaveLength(4);
+    expect(members.every((m) => m.joinedAt > 0)).toBe(true);
+  });
+
+  it("only the Admin can change join times (scenario: Neha joined Day 4 at 14:00)", async () => {
+    expect((await call(riya, "PATCH", `/api/trips/${tripId}/members/${neha.uid}`, { joinedAt: at("2026-12-04T14:00") })).status).toBe(403);
+    for (const u of [aman, riya, karan]) expect((await call(aman, "PATCH", `/api/trips/${tripId}/members/${u.uid}`, { joinedAt: at("2026-11-30T10:00") })).status).toBe(200);
+    expect((await call(aman, "PATCH", `/api/trips/${tripId}/members/${neha.uid}`, { joinedAt: at("2026-12-04T14:00") })).status).toBe(200);
+  });
+
+  it("builds the route Delhi → Jaipur → Pushkar → Udaipur with modes train / cab / bus", async () => {
+    let s = await orderedStops(tripId);
+    const r1 = await call(aman, "POST", `/api/trips/${tripId}/stops`, { name: "Jaipur", lat: 26.91, lng: 75.78, afterStopId: s[0].id });
+    ids.jaipur = r1.json.stopId;
+    const r2 = await call(riya, "POST", `/api/trips/${tripId}/stops`, { name: "Pushkar", lat: 26.49, lng: 74.55, afterStopId: ids.jaipur });
+    ids.pushkar = r2.json.stopId;
+    s = await orderedStops(tripId);
+    expect(s.map((x) => x.name)).toEqual(["Delhi", "Jaipur", "Pushkar", "Udaipur"]);
+    const legs = await list<Leg & { version: number }>(`trips/${tripId}/legs`);
+    expect(legs).toHaveLength(3);
+    const modes: Record<string, string> = { Delhi: "train", Jaipur: "car", Pushkar: "bus" };
+    for (const l of legs) {
+      const from = s.find((x) => x.id === l.fromId)!.name;
+      expect((await call(karan, "PATCH", `/api/trips/${tripId}/legs/${l.id}`, { mode: modes[from], baseVersion: l.version })).status).toBe(200);
+    }
+  });
+
+  it("records the hotel (fixed cost) and Day 2 dinner; Neha is not charged", async () => {
+    const hotel = await call(aman, "POST", `/api/trips/${tripId}/expenses`, {
+      title: "Jaipur hotel",
+      amountMinor: 900000,
+      category: "stay",
+      occurredAt: at("2026-12-01T15:00"),
+      paidBy: aman.uid,
+      splitType: "equal",
+      participants: [aman.uid, riya.uid, karan.uid],
+      isFixedCost: true,
+      stopId: ids.jaipur,
+    });
+    expect(hotel.status).toBe(200);
+    ids.hotel = hotel.json.expenseId;
+    const dinner = await call(riya, "POST", `/api/trips/${tripId}/expenses`, {
+      title: "Dinner in Jaipur",
+      amountMinor: 240000,
+      category: "food",
+      occurredAt: at("2026-12-02T20:00"),
+      paidBy: riya.uid,
+      splitType: "equal",
+      participants: [aman.uid, riya.uid, karan.uid],
+    });
+    expect(dinner.status).toBe(200);
+    ids.dinner = dinner.json.expenseId;
+  });
+
+  it("a Member cannot include the late joiner in an earlier expense, the Admin can", async () => {
+    const body = { title: "Day 2 snacks", amountMinor: 40000, category: "food", occurredAt: at("2026-12-02T17:00"), paidBy: riya.uid, splitType: "equal", participants: [aman.uid, riya.uid, karan.uid, neha.uid] };
+    const r = await call(riya, "POST", `/api/trips/${tripId}/expenses`, body);
+    expect(r.status).toBe(403);
+    const ok = await call(aman, "POST", `/api/trips/${tripId}/expenses`, body);
+    expect(ok.status).toBe(200);
+    expect((await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${ok.json.expenseId}`)).status).toBe(200);
+  });
+
+  it("Day 3: Ajmer is inserted between Jaipur and Pushkar; legs update for everyone", async () => {
+    const r = await call(karan, "POST", `/api/trips/${tripId}/stops`, { name: "Ajmer", lat: 26.45, lng: 74.64, afterStopId: ids.jaipur });
+    expect(r.status).toBe(200);
+    ids.ajmer = r.json.stopId;
+    const s = await orderedStops(tripId);
+    expect(s.map((x) => x.name)).toEqual(["Delhi", "Jaipur", "Ajmer", "Pushkar", "Udaipur"]);
+    const legs = await list<Leg>(`trips/${tripId}/legs`);
+    const byPair = Object.fromEntries(legs.map((l) => [`${s.find((x) => x.id === l.fromId)?.name}>${s.find((x) => x.id === l.toId)?.name}`, l.mode]));
+    expect(byPair).toEqual({ "Delhi>Jaipur": "train", "Jaipur>Ajmer": "car", "Ajmer>Pushkar": "car", "Pushkar>Udaipur": "bus" });
+  });
+
+  it("Day 4: Karan pays the scooter, split among all four", async () => {
+    const r = await call(karan, "POST", `/api/trips/${tripId}/expenses`, {
+      title: "Scooter rental",
+      amountMinor: 120000,
+      category: "transport",
+      occurredAt: at("2026-12-04T16:00"),
+      paidBy: karan.uid,
+      splitType: "equal",
+      participants: [aman.uid, riya.uid, karan.uid, neha.uid],
+    });
+    expect(r.status).toBe(200);
+  });
+
+  it("two people editing the same expense: the stale save is rejected with the latest version", async () => {
+    const first = await call(riya, "PATCH", `/api/trips/${tripId}/expenses/${ids.dinner}`, {
+      title: "Dinner at Chokhi Dhani",
+      amountMinor: 240000,
+      category: "food",
+      occurredAt: at("2026-12-02T20:00"),
+      paidBy: riya.uid,
+      splitType: "equal",
+      participants: [aman.uid, riya.uid, karan.uid],
+      baseVersion: 1,
+    });
+    expect(first.status).toBe(200);
+    const stale = await call(karan, "PATCH", `/api/trips/${tripId}/expenses/${ids.dinner}`, {
+      title: "Dinner (Karan's edit)",
+      amountMinor: 999900,
+      category: "food",
+      occurredAt: at("2026-12-02T20:00"),
+      paidBy: riya.uid,
+      splitType: "equal",
+      participants: [aman.uid, riya.uid, karan.uid],
+      baseVersion: 1,
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.json.data.latest.title).toBe("Dinner at Chokhi Dhani");
+    expect(stale.json.data.latest.amountMinor).toBe(240000);
+  });
+
+  it("rounding: ₹100 among 3 is saved as shares that add up exactly", async () => {
+    const r = await call(aman, "POST", `/api/trips/${tripId}/expenses`, { title: "Chai", amountMinor: 10000, category: "food", occurredAt: at("2026-12-05T09:00"), paidBy: aman.uid, splitType: "equal", participants: [riya.uid, karan.uid, neha.uid] });
+    const all = await list<Expense>(`trips/${tripId}/expenses`);
+    const chai = all.find((e) => e.id === r.json.expenseId)!;
+    expect(Object.values(chai.sharesMinor).reduce((s, v) => s + v, 0)).toBe(10000);
+    expect(Object.values(chai.sharesMinor).sort()).toEqual([3333, 3333, 3334]);
+    await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${r.json.expenseId}`);
+  });
+
+  it("exact split that doesn't add up is rejected", async () => {
+    const r = await call(aman, "POST", `/api/trips/${tripId}/expenses`, { title: "Bad", amountMinor: 100000, category: "other", occurredAt: at("2026-12-05T09:00"), paidBy: aman.uid, splitType: "exact", participants: [aman.uid, riya.uid], exactMinor: { [aman.uid]: 40000, [riya.uid]: 55000 } });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toMatch(/short/);
+  });
+
+  it("only the Admin can close the trip; closing locks expenses", async () => {
+    expect((await call(riya, "PATCH", `/api/trips/${tripId}`, { status: "closed" })).status).toBe(403);
+    expect((await call(aman, "PATCH", `/api/trips/${tripId}`, { status: "closed" })).status).toBe(200);
+    const late = await call(karan, "POST", `/api/trips/${tripId}/expenses`, { title: "x", amountMinor: 100, category: "other", occurredAt: at("2026-12-06T09:00"), paidBy: karan.uid, splitType: "equal", participants: [karan.uid] });
+    expect(late.status).toBe(409);
+  });
+
+  it("final numbers: ₹12,600 total and three payments to Aman", async () => {
+    const all = await list<Expense>(`trips/${tripId}/expenses`);
+    const members = [aman, riya, karan, neha].map((u) => ({ id: u.uid }));
+    const total = all.filter((e) => e.kind === "expense").reduce((s, e) => s + e.amountMinor, 0);
+    expect(total).toBe(1260000);
+    const net = netMap(computeBalances(members, all));
+    expect(net).toEqual({ [aman.uid]: 490000, [riya.uid]: -170000, [karan.uid]: -290000, [neha.uid]: -30000 });
+    const plan = settle(net);
+    expect(plan.label).toBe("Minimum payments");
+    expect(plan.transfers).toEqual([
+      { from: karan.uid, to: aman.uid, amountMinor: 290000 },
+      { from: riya.uid, to: aman.uid, amountMinor: 170000 },
+      { from: neha.uid, to: aman.uid, amountMinor: 30000 },
+    ]);
+  });
+
+  it("settle-up payments can still be recorded after closing", async () => {
+    const r = await call(neha, "POST", `/api/trips/${tripId}/settlements`, { from: neha.uid, to: aman.uid, amountMinor: 30000 });
+    expect(r.status).toBe(200);
+    const all = await list<Expense>(`trips/${tripId}/expenses`);
+    const net = netMap(computeBalances([aman, riya, karan, neha].map((u) => ({ id: u.uid })), all));
+    expect(net[neha.uid]).toBe(0);
+  });
+
+  it("the one-click demo creates a private Rajasthan trip", async () => {
+    const r = await call(stranger, "POST", "/api/demo", {});
+    expect(r.status).toBe(200);
+    const exp = await list<Expense>(`trips/${r.json.tripId}/expenses`);
+    expect(exp.reduce((s, e) => s + e.amountMinor, 0)).toBe(1260000);
+    const stops = await orderedStops(r.json.tripId);
+    expect(stops.map((s) => s.name)).toEqual(["Delhi", "Jaipur", "Ajmer", "Pushkar", "Udaipur"]);
+  });
+});

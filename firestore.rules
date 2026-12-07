@@ -1,0 +1,29 @@
+rules_version = '2';
+
+// TripSplit security model:
+// - Clients may only READ data of trips they belong to (real-time listeners).
+// - ALL writes go through the Next.js API (server validates with the Admin SDK),
+//   so money logic and permissions can never be bypassed from the browser.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isMember(tripId) {
+      return signedIn() &&
+        request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids;
+    }
+
+    match /trips/{tripId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberUids;
+      allow write: if false;
+
+      match /{sub}/{docId} {
+        allow read: if isMember(tripId);
+        allow write: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
