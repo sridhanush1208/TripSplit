@@ -52,3 +52,4 @@ ui-debug.log*
 /Problem Statement/
 /.claude/
 /vercel-env.local.txt
+.vercel

@@ -28,7 +28,9 @@ async function verify(req: Request): Promise<AuthedUser> {
       name: (decoded.name as string | undefined) ?? null,
       anonymous: decoded.firebase?.sign_in_provider === "anonymous",
     };
-  } catch {
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    console.error("verifyIdToken failed:", err.code ?? "unknown", (err.message ?? "").slice(0, 300));
     throw new HttpError(401, "Your session expired. Please sign in again.");
   }
 }

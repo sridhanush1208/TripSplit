@@ -6,7 +6,7 @@ TripSplit is a collaborative group-trip planner. A group plans a multi-stop rout
 
 Built solo for the **GDG IIT Patna × Hack2Skill** hackathon (7–8 Dec 2026).
 
-- **Live app:** _add your Vercel URL here_
+- **Live app:** https://gotripsplit.vercel.app (one click: **Try the Rajasthan demo**)
 - **One-click demo:** open the live app and press **Try the Rajasthan demo**. It creates your own private copy of the brief's sample trip (Aman, Riya, Karan; Neha joins on Day 4), so evaluators never overwrite each other.
 - **Proof page:** `/lab` (Edge-Case Lab) runs every Section 5 scenario live in the browser.
 
@@ -219,6 +219,8 @@ See [`.env.example`](.env.example). No secrets are committed.
 2. **Firestore rules:** paste [`firestore.rules`](firestore.rules) into Firestore → Rules and publish (or `npx firebase deploy --only firestore:rules --project <id>`).
 3. **Vercel:** import the GitHub repo, add the environment variables above (paste `FIREBASE_PRIVATE_KEY` exactly as in the JSON file, with `\n`), deploy.
 4. **Firebase → Authentication → Settings → Authorized domains:** add your `*.vercel.app` domain so Google sign-in works.
+
+> **Deployment note:** `package.json` pins Node 22 and overrides `jose` to v5 for `jwks-rsa` (a `firebase-admin` dependency). jose v6 is ESM-only, and the Vercel function runtime refused to `require()` it, which made every API call fail with a 500.
 
 ---
 
