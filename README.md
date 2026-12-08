@@ -229,6 +229,7 @@ See [`.env.example`](.env.example). No secrets are committed.
 ```bash
 npm test            # 19 unit tests: every Section 5 scenario + the Rajasthan release test
 npm run test:e2e    # 16 end-to-end API checks against the running app + emulators
+E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 16 checks against the live deployment
 npm run lint
 npm run typecheck
 ```
@@ -244,6 +245,8 @@ npm run typecheck
 | Route after Day 3 | Delhi → Jaipur → Ajmer → Pushkar → Udaipur, legs train / cab / cab / bus |
 
 The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments.
+
+All 16 checks pass against the live deployment (real Firebase, five separate users).
 
 **Two-session manual test** (live URL): open the same trip in two browsers (e.g. one normal, one private window as a guest who joined by code). Insert a stop and change a travel mode in one: the other updates instantly. Edit the same expense in both and save both: the second shows the conflict panel with your draft preserved.
 

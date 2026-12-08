@@ -5,6 +5,9 @@
  *   npm run emulators          (terminal 1)
  *   npm run dev                (terminal 2, with NEXT_PUBLIC_USE_EMULATORS=true)
  *   npm run test:e2e           (terminal 3)
+ *
+ * Against the live deployment (real Firebase; reads use the local, git-ignored service-account.json):
+ *   E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { computeBalances, netMap } from "../src/domain/balances";
@@ -12,9 +15,21 @@ import { settle } from "../src/domain/settle";
 import { fromLocalInput } from "../src/domain/time";
 import type { Expense } from "../src/domain/types";
 
+const LIVE = !!process.env.E2E_LIVE;
+if (LIVE) process.loadEnvFile(".env.local");
 const BASE = process.env.E2E_BASE_URL ?? "http://localhost:3000";
-const AUTH = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key";
-const FS = "http://127.0.0.1:8080/v1/projects/demo-tripsplit/databases/(default)/documents";
+const AUTH = LIVE
+  ? `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${process.env.NEXT_PUBLIC_FIREBASE_API_KEY}`
+  : "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key";
+const FS = LIVE
+  ? `https://firestore.googleapis.com/v1/projects/${process.env.FIREBASE_PROJECT_ID}/databases/(default)/documents`
+  : "http://127.0.0.1:8080/v1/projects/demo-tripsplit/databases/(default)/documents";
+let readToken = "owner";
+async function liveReadToken() {
+  const { GoogleAuth } = await import("google-auth-library");
+  const client = await new GoogleAuth({ keyFile: "service-account.json", scopes: ["https://www.googleapis.com/auth/datastore"] }).getClient();
+  return (await client.getAccessToken()).token!;
+}
 const TZ = "Asia/Kolkata";
 const at = (s: string) => fromLocalInput(s, TZ);
 
@@ -47,7 +62,7 @@ function decode(v: FsValue): unknown {
   return undefined;
 }
 async function list<T>(path: string): Promise<T[]> {
-  const r = await fetch(`${FS}/${path}?pageSize=300`, { headers: { authorization: "Bearer owner" } });
+  const r = await fetch(`${FS}/${path}?pageSize=300`, { headers: { authorization: `Bearer ${readToken}` } });
   const j = await r.json();
   return (j.documents ?? []).map((d: { name: string; fields: Record<string, FsValue> }) => ({
     id: d.name.split("/").pop(),
@@ -65,10 +80,11 @@ let code = "";
 const ids: Record<string, string> = {};
 
 beforeAll(async () => {
+  if (LIVE) readToken = await liveReadToken();
   [aman, riya, karan, neha, stranger] = await Promise.all(["Aman", "Riya", "Karan", "Neha", "Stranger"].map(signUp));
 });
 
-describe("Rajasthan release test (live API + emulators)", () => {
+describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emulators"})`, () => {
   it("Aman creates the trip and is Admin", async () => {
     const r = await call(aman, "POST", "/api/trips", {
       name: "Rajasthan Trip",
