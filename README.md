@@ -2,7 +2,7 @@
 
 **Plan the route. Split the bill. Settle in seconds.**
 
-TripSplit is a collaborative group-trip planner. A group plans a multi-stop route with a travel mode for every leg, invites friends who may join late or leave early, tracks shared expenses as the trip happens, and ends with a fair, automatic analysis and the **minimum number of payments** to settle up.
+TripSplit is a collaborative group-trip planner. A group plans a multi-stop route with a travel mode for every leg, invites friends who may join late or leave early, tracks shared expenses as the trip happens, and ends with a fair, automatic analysis and the **fewest payments** to settle up (provably minimal for up to 16 people with a non-zero balance; a clearly labelled simplified plan beyond that).
 
 Built solo for the **GDG IIT Patna × Hack2Skill** hackathon (7–8 Dec 2026).
 
@@ -67,7 +67,7 @@ When the Admin closes the trip (a live preview is available any time):
 - **Category breakdown** (donut chart).
 - **Day-wise trend** (daily bars + running total line).
 - Spending by stop.
-- **Settlement plan**: exactly who pays whom and how much, using the minimum number of payments, with a "N debts → M payments" summary. Payments can be marked as paid (and undone).
+- **Settlement plan**: exactly who pays whom and how much, using the minimum number of payments (exact for up to 16 people with a non-zero balance, labelled "Minimum payments"; above that a greedy plan labelled "Simplified settlement"), with a "N debts → M payments" summary. Payments can be marked as paid (and undone).
 - Export to **CSV** and **Print / PDF**.
 
 ---
@@ -103,7 +103,7 @@ Known-answer check: debtors owe ₹8, ₹7, ₹3 and creditors are owed ₹10, �
 ### Concurrency (two people editing at once)
 - Every stop, leg and expense is its own document, so edits to different items never collide.
 - Every edit carries the version it started from. If someone else saved first, the server rejects the stale write (HTTP 409) and the form shows **the latest saved version next to your preserved draft**: *Use their version* or *Keep my draft*. Nothing is silently overwritten.
-- **Settle-up payments can't be recorded twice.** Each *Mark as paid* sends an **idempotency key**: who pays whom, how much, and a SHA-256 hash of the balances the suggestion was computed from ([`settle.ts`](src/domain/settle.ts) `settlementKey`). The hash keeps the key a fixed size however large the group is. The server turns the key into the payment's document id and checks it in the same Firestore transaction that writes the payment. Double taps, network retries and two people recording the same suggestion at once all return the one existing record, even for a small partial amount. As a second guard, the server refuses any payment larger than the payer still owes or the receiver is still owed.
+- **Settle-up payments can't be recorded twice.** Each *Mark as paid* sends an **idempotency key**: who pays whom, how much, and a SHA-256 hash of the balances the suggestion was computed from ([`settle.ts`](src/domain/settle.ts) `settlementKey`). The hash keeps the key a fixed size however large the group is. The server turns the key into the payment's document id and checks it in the same Firestore transaction that writes the payment. Double taps, network retries and two people recording the same suggestion at once all return the one existing record, even for a small partial amount. A **first-time save must match the current balances**: the server rebuilds the key from live balances inside the transaction and refuses a mismatch as stale, so two views of the same suggestion from different moments (before and after someone else's payment) can't both be recorded; the stale view is asked to check the updated plan. Retries of an already-recorded payment still return it. As a last guard, the server refuses any payment larger than the payer still owes or the receiver is still owed.
 - Route inserts, deletes and reorders update the stop order **and all affected legs in a single Firestore transaction**. Stop order uses fractional indexing, so inserting between two stops never renumbers the rest.
 
 ### Security
@@ -182,7 +182,7 @@ e2e/                 end-to-end API test of the Rajasthan scenario
 
 ## Run it locally
 
-Requirements: Node.js 20+, Java 11+ (only for the Firebase emulators).
+Requirements: Node.js 22 (pinned in `package.json` `engines`), Java 11+ (only for the Firebase emulators).
 
 ```bash
 npm install
@@ -237,8 +237,8 @@ See [`.env.example`](.env.example). No secrets are committed.
 
 ```bash
 npm test            # 36 unit tests: every Section 5 scenario, the Rajasthan release test, same-minute join and duplicate-payment regressions, the Gemini client
-npm run test:e2e    # 19 end-to-end API checks against the running app + emulators
-E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 19 checks against the live deployment
+npm run test:e2e    # 21 end-to-end API checks against the running app + emulators
+E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 21 checks against the live deployment
 npm run lint
 npm run typecheck
 ```
@@ -255,7 +255,7 @@ npm run typecheck
 
 The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments; the same payment saved twice at once, or retried, is recorded only once (a small partial payment included); a payment without an idempotency key is refused.
 
-All 19 checks pass against the live deployment (real Firebase, five separate users), including two simultaneous *Mark as paid* saves of the same payment, and a ₹2 partial payment sent four times with one key: each is recorded exactly once.
+All 21 checks pass against the live deployment (real Firebase, five separate users), including two simultaneous *Mark as paid* saves of the same payment, a ₹2 partial payment sent four times with one key (recorded once), a save from a view made stale by another payment (refused), and a retry after balances moved on (returns the original).
 
 **Two-session manual test** (live URL): open the same trip in two browsers (e.g. one normal, one private window as a guest who joined by code). Insert a stop and change a travel mode in one: the other updates instantly. Edit the same expense in both and save both: the second shows the conflict panel with your draft preserved.
 

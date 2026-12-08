@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { adminDb } from "@/lib/firebase/admin";
 import { computeBalances, netMap } from "@/domain/balances";
 import { formatMoney } from "@/domain/money";
-import { maxSettlement } from "@/domain/settle";
+import { maxSettlement, settlementKey } from "@/domain/settle";
 import { settlementSchema } from "@/lib/schemas";
 import { HttpError, parse, route } from "@/lib/server/http";
 import { expenseRef, loadTrip, logActivity, readExpenses, readMembers, tripRef } from "@/lib/server/trips";
@@ -13,8 +13,12 @@ import type { ExpenseDoc } from "@/lib/types";
  * Idempotent: the client sends a key for the suggestion it saw (who, whom, amount and the balances it
  * was computed from). The key becomes the payment's document id and is checked in the same transaction
  * that writes it, so retries and concurrent saves of one suggestion return the existing record.
- * As a second guard the server recomputes live balances and refuses a payment larger than `from`
- * still owes or `to` is still owed. Every settlement also writes the trip document, so saves serialise.
+ * A first-time save must come from the current balances: the server rebuilds the key from live
+ * balances and refuses a mismatch as stale (someone else recorded something in between), so two views
+ * of the same suggestion from different moments can't both be recorded. Retries of a recorded payment
+ * still return it, because the existing-record check comes first.
+ * As a last guard the server refuses a payment larger than `from` still owes or `to` is still owed.
+ * Every settlement also writes the trip document, so concurrent saves serialise.
  */
 export const POST = route(async ({ user, params, body }) => {
   const input = parse(settlementSchema, body);
@@ -36,7 +40,13 @@ export const POST = route(async ({ user, params, body }) => {
     const to = members.find((m) => m.id === input.to);
     if (!from || !to) throw new HttpError(400, "Unknown person");
     const expenses = await readExpenses(tx, db, params.tripId);
-    const max = maxSettlement(netMap(computeBalances(members, expenses)), from.id, to.id);
+    const net = netMap(computeBalances(members, expenses));
+    if ((await settlementKey(from.id, to.id, input.amountMinor, net)) !== input.idempotencyKey) {
+      throw new HttpError(409, "Balances changed since this suggestion was shown (someone recorded a payment or expense). Check the updated plan and try again.", {
+        stale: true,
+      });
+    }
+    const max = maxSettlement(net, from.id, to.id);
     if (input.amountMinor > max) {
       const cur = ctx.trip.baseCurrency;
       throw new HttpError(

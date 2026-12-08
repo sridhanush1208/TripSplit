@@ -12,9 +12,9 @@ import { api, errorMessage } from "@/lib/client/api";
 
 const PILLARS = [
   { icon: Map, title: "Plan", body: "Multi-stop routes with a travel mode for every leg. Insert a stop mid-route and everyone sees it instantly." },
-  { icon: Users, title: "Collaborate", body: "Invite with a link, code or QR. Late joiners and early leavers are tracked to the minute." },
+  { icon: Users, title: "Collaborate", body: "Invite with a link, code or QR. Late joiners and early leavers are tracked by their exact join and leave times." },
   { icon: Receipt, title: "Track", body: "Add an expense in a few taps. Equal, exact, shares or percent splits that always add up to the paisa." },
-  { icon: Handshake, title: "Settle", body: "Live balances and the provably minimum number of payments at the end, with charts for everything." },
+  { icon: Handshake, title: "Settle", body: "Live balances and a settle-up plan at the end: provably the fewest payments for up to 16 people with balances, a fast simplified plan beyond that. Charts for everything." },
 ];
 
 export default function Landing() {
@@ -63,7 +63,7 @@ export default function Landing() {
                 <span className="text-accent-400">Settle in seconds.</span>
               </h1>
               <p className="mt-5 max-w-xl text-lg text-white/75">
-                TripSplit keeps your stops, travel modes and shared costs in one live space, charges late joiners fairly, and ends every trip with the fewest possible payments.
+                TripSplit keeps your stops, travel modes and shared costs in one live space, charges late joiners fairly, and ends every trip with a short, fair settle-up plan.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
                 <Button variant="accent" size="lg" onClick={startDemo} loading={busy} disabled={!configured}>

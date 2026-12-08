@@ -11,7 +11,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { computeBalances, netMap } from "../src/domain/balances";
-import { settle } from "../src/domain/settle";
+import { settle, settlementKey } from "../src/domain/settle";
 import { fromLocalInput } from "../src/domain/time";
 import type { Expense } from "../src/domain/types";
 
@@ -265,50 +265,78 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     ]);
   });
 
+  // Settle-up keys are built exactly as the app builds them: from the balances the viewer currently sees.
+  const people = () => [aman, riya, karan, neha].map((u) => ({ id: u.uid }));
+  const netNow = async () => netMap(computeBalances(people(), await list<Expense>(`trips/${tripId}/expenses`)));
+  const keyFor = async (from: User, to: User, amountMinor: number) => settlementKey(from.uid, to.uid, amountMinor, await netNow());
+  const pay = (as: User, from: User, to: User, amountMinor: number, idempotencyKey: string) =>
+    call(as, "POST", `/api/trips/${tripId}/settlements`, { from: from.uid, to: to.uid, amountMinor, idempotencyKey });
+  const settlementsBy = async (u: User) => (await list<Expense>(`trips/${tripId}/expenses`)).filter((e) => e.kind === "settlement" && e.paidBy === u.uid);
+
   it("settle-up payments can still be recorded after closing", async () => {
-    const r = await call(neha, "POST", `/api/trips/${tripId}/settlements`, { from: neha.uid, to: aman.uid, amountMinor: 30000, idempotencyKey: `e2e-${tripId}-neha-aman-300` });
+    const r = await pay(neha, neha, aman, 30000, await keyFor(neha, aman, 30000));
     expect(r.status).toBe(200);
-    const all = await list<Expense>(`trips/${tripId}/expenses`);
-    const net = netMap(computeBalances([aman, riya, karan, neha].map((u) => ({ id: u.uid })), all));
-    expect(net[neha.uid]).toBe(0);
+    expect((await netNow())[neha.uid] ?? 0).toBe(0);
   });
 
   it("the same suggested payment saved twice at once is recorded only once", async () => {
-    const body = { from: riya.uid, to: aman.uid, amountMinor: 170000, idempotencyKey: `e2e-${tripId}-riya-aman-1700` };
-    const pay = (u: User) => call(u, "POST", `/api/trips/${tripId}/settlements`, body);
-    const both = await Promise.all([pay(riya), pay(aman)]);
+    const key = await keyFor(riya, aman, 170000);
+    const both = await Promise.all([pay(riya, riya, aman, 170000, key), pay(aman, riya, aman, 170000, key)]);
     expect(both.map((r) => r.status)).toEqual([200, 200]);
     expect(both[0].json.id).toBe(both[1].json.id);
-    const retry = await pay(riya);
+    const retry = await pay(riya, riya, aman, 170000, key);
     expect(retry.status).toBe(200);
     expect(retry.json.duplicate).toBe(true);
-    // A different key can't sneak the same payment in either: Riya no longer owes Aman anything.
-    const other = await call(riya, "POST", `/api/trips/${tripId}/settlements`, { ...body, idempotencyKey: `e2e-${tripId}-riya-aman-1700-other` });
-    expect(other.status).toBe(409);
-    expect(other.json.error).toMatch(/already/);
-    const all = await list<Expense>(`trips/${tripId}/expenses`);
-    expect(all.filter((e) => e.kind === "settlement" && e.paidBy === riya.uid)).toHaveLength(1);
-    const net = netMap(computeBalances([aman, riya, karan, neha].map((u) => ({ id: u.uid })), all));
-    expect(net[riya.uid]).toBe(0);
+    // A fresh view can't record it again either: Riya no longer owes Aman anything.
+    const again = await pay(riya, riya, aman, 170000, await keyFor(riya, aman, 170000));
+    expect(again.status).toBe(409);
+    expect(again.json.error).toMatch(/already/);
+    expect(await settlementsBy(riya)).toHaveLength(1);
+    const net = await netNow();
+    expect(net[riya.uid] ?? 0).toBe(0);
     expect(net[aman.uid]).toBe(290000);
   });
 
-  it("a small payment retried with the same key is recorded once; a new key is a new payment", async () => {
+  it("a small payment retried with the same key is recorded once; a fresh view can record a genuine second one", async () => {
     // Karan owes Aman ₹2,900, so a ₹2 payment fits the balance check twice: only the key can catch the retry.
-    const settlementsBy = async (uid: string) => (await list<Expense>(`trips/${tripId}/expenses`)).filter((e) => e.kind === "settlement" && e.paidBy === uid);
-    const body = { from: karan.uid, to: aman.uid, amountMinor: 200, idempotencyKey: `e2e-${tripId}-karan-aman-2-a` };
-    const first = await call(karan, "POST", `/api/trips/${tripId}/settlements`, body);
-    const retry = await call(karan, "POST", `/api/trips/${tripId}/settlements`, body);
-    const [c1, c2] = await Promise.all([call(aman, "POST", `/api/trips/${tripId}/settlements`, body), call(karan, "POST", `/api/trips/${tripId}/settlements`, body)]);
+    const key = await keyFor(karan, aman, 200);
+    const first = await pay(karan, karan, aman, 200, key);
+    const retry = await pay(karan, karan, aman, 200, key);
+    const [c1, c2] = await Promise.all([pay(aman, karan, aman, 200, key), pay(karan, karan, aman, 200, key)]);
     for (const r of [first, retry, c1, c2]) expect(r.status).toBe(200);
     expect(new Set([first, retry, c1, c2].map((r) => r.json.id)).size).toBe(1);
-    expect(await settlementsBy(karan.uid)).toHaveLength(1);
-    const second = await call(karan, "POST", `/api/trips/${tripId}/settlements`, { ...body, idempotencyKey: `e2e-${tripId}-karan-aman-2-b` });
+    expect(await settlementsBy(karan)).toHaveLength(1);
+    const second = await pay(karan, karan, aman, 200, await keyFor(karan, aman, 200));
     expect(second.status).toBe(200);
     expect(second.json.id).not.toBe(first.json.id);
-    expect(await settlementsBy(karan.uid)).toHaveLength(2);
-    const net = netMap(computeBalances([aman, riya, karan, neha].map((u) => ({ id: u.uid })), await list<Expense>(`trips/${tripId}/expenses`)));
-    expect(net[karan.uid]).toBe(-290000 + 400);
+    expect(await settlementsBy(karan)).toHaveLength(2);
+    expect((await netNow())[karan.uid]).toBe(-290000 + 400);
+  });
+
+  it("a first-time save from a stale view is refused after balances change; its retry still returns the original", async () => {
+    // Two people see the same ₹2 suggestion. An unrelated payment then changes the balances.
+    const staleKey = await keyFor(karan, aman, 200);
+    const unrelated = await pay(karan, karan, aman, 500, await keyFor(karan, aman, 500));
+    expect(unrelated.status).toBe(200);
+    const stale = await pay(aman, karan, aman, 200, staleKey);
+    expect(stale.status).toBe(409);
+    expect(stale.json.error).toMatch(/changed/);
+    const fresh = await pay(karan, karan, aman, 200, await keyFor(karan, aman, 200));
+    expect(fresh.status).toBe(200);
+    expect(await settlementsBy(karan)).toHaveLength(4);
+    expect((await netNow())[karan.uid]).toBe(-290000 + 400 + 500 + 200);
+  });
+
+  it("a retry of an already-recorded payment still succeeds after balances have moved on", async () => {
+    const key = await keyFor(karan, aman, 300);
+    const first = await pay(karan, karan, aman, 300, key);
+    expect(first.status).toBe(200);
+    // Balances changed (by this very payment), but a retry with the original key returns the original record.
+    const retry = await pay(karan, karan, aman, 300, key);
+    expect(retry.status).toBe(200);
+    expect(retry.json.duplicate).toBe(true);
+    expect(retry.json.id).toBe(first.json.id);
+    expect(await settlementsBy(karan)).toHaveLength(5);
   });
 
   it("a settle-up payment without an idempotency key is refused", async () => {

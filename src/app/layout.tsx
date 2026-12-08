@@ -9,7 +9,7 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 
 export const metadata: Metadata = {
   title: "TripSplit · Plan the route, split the bill",
-  description: "Collaborative group trip planner with multi-stop routes, fair expense splitting for late joiners, live balances and minimum-payment settlement.",
+  description: "Collaborative group trip planner with multi-stop routes, fair expense splitting for late joiners, live balances and a short settle-up plan (provably minimal for up to 16 people with balances).",
 };
 
 export const viewport: Viewport = {
