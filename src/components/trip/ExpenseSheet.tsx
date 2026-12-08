@@ -1,18 +1,19 @@
 "use client";
 
-import { Lock, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { CATEGORY_META } from "@/components/icons";
-import { Avatar, Badge, Button, Chip, Field, Input, Segmented, Select, Sheet } from "@/components/ui";
-import { defaultParticipants, ineligibleReason, orderMembers } from "@/domain/eligibility";
+import { Avatar, Button, Chip, Field, Input, Select, Sheet } from "@/components/ui";
+import { defaultParticipants, orderMembers } from "@/domain/eligibility";
 import { formatMoney, minorToDecimalString, parseToMinor } from "@/domain/money";
-import { computeShares, sumShares } from "@/domain/split";
-import { formatDateTime, resolveInputTime, toLocalInput } from "@/domain/time";
-import { CATEGORIES, type Category, type SplitType } from "@/domain/types";
+import { computeShares } from "@/domain/split";
+import { resolveInputTime, toLocalInput } from "@/domain/time";
+import { CATEGORIES, type Category } from "@/domain/types";
 import { api, ApiError, errorMessage } from "@/lib/client/api";
-import { cn } from "@/lib/cn";
 import type { ExpenseDoc } from "@/lib/types";
+import { ExpenseConflictPanel } from "./ExpenseConflictPanel";
+import { ExpenseSplitEditor, type ExpenseSplitDraft } from "./ExpenseSplitEditor";
 import { useTrip } from "./TripProvider";
 
 export type ExpenseSheetMode = { kind: "add"; fixed?: boolean } | { kind: "edit"; expense: ExpenseDoc } | null;
@@ -26,19 +27,11 @@ const PLACEHOLDER: Record<Category, string> = {
   other: "Something else",
 };
 
-const SPLIT_LABEL: Record<SplitType, string> = { equal: "Equal", exact: "Exact", shares: "Shares", percent: "%" };
-
-interface Draft {
+interface Draft extends ExpenseSplitDraft {
   amount: string;
   title: string;
   category: Category;
   when: string;
-  paidBy: string;
-  splitType: SplitType;
-  selected: string[];
-  exact: Record<string, string>;
-  shares: Record<string, string>;
-  percent: Record<string, string>;
   isFixedCost: boolean;
   stopId: string;
 }
@@ -49,7 +42,7 @@ export function ExpenseSheet({ mode, onClose }: { mode: ExpenseSheetMode; onClos
 }
 
 function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; onClose: () => void }) {
-  const { tripId, members, me, isAdmin, tz, currency, stops, memberById } = useTrip();
+  const { tripId, members, me, tz, currency, stops, memberById } = useTrip();
   const fromExpense = (e: ExpenseDoc): Draft => ({
     amount: minorToDecimalString(e.amountMinor, currency).replace(/\.0+$/, ""),
     title: e.title,
@@ -116,13 +109,6 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
   }, [d, amountMinor, ordered, currency]);
 
   const set = (patch: Partial<Draft>) => setD({ ...d, ...patch });
-  const toggle = (id: string) => {
-    setTouched(true);
-    set({ selected: d.selected.includes(id) ? d.selected.filter((x) => x !== id) : [...d.selected, id] });
-  };
-
-  const exactSum = preview ? Object.values(preview.exactMinor).reduce((s, v) => s + Math.max(v, 0), 0) : 0;
-  const percentSum = preview ? Object.values(preview.percentBp).reduce((s, v) => s + v, 0) : 0;
   const previousOverrides = mode.kind === "edit" ? (mode.expense.overrideIds ?? []) : [];
 
   async function save() {
@@ -221,40 +207,20 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
     >
       <div className="space-y-5">
         {conflict && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
-            <p className="flex items-center gap-1.5 font-bold text-amber-800">
-              <TriangleAlert className="h-4 w-4" /> Someone else saved this expense while you were editing
-            </p>
-            <p className="mt-1 text-amber-900">
-              Latest saved: <b>{conflict.title}</b> · {formatMoney(conflict.amountMinor, currency)} paid by {memberById.get(conflict.paidBy)?.displayName} · split among{" "}
-              {conflict.participants.map((id) => memberById.get(id)?.displayName).join(", ")} · {formatDateTime(conflict.occurredAt, tz)}
-            </p>
-            <p className="mt-1 text-xs text-amber-800">Your draft is kept below. Nothing has been overwritten.</p>
-            <div className="mt-2 flex gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setD(fromExpense(conflict));
-                  setOrigin({ ms: conflict.occurredAt, value: toLocalInput(conflict.occurredAt, tz) });
-                  setBaseVersion(conflict.version);
-                  setConflict(null);
-                }}
-              >
-                Use their version
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setBaseVersion(conflict.version);
-                  setConflict(null);
-                  toast.message("Your draft will replace their version when you save.");
-                }}
-              >
-                Keep my draft
-              </Button>
-            </div>
-          </div>
+          <ExpenseConflictPanel
+            expense={conflict}
+            onUseLatest={() => {
+              setD(fromExpense(conflict));
+              setOrigin({ ms: conflict.occurredAt, value: toLocalInput(conflict.occurredAt, tz) });
+              setBaseVersion(conflict.version);
+              setConflict(null);
+            }}
+            onKeepDraft={() => {
+              setBaseVersion(conflict.version);
+              setConflict(null);
+              toast.message("Your draft will replace their version when you save.");
+            }}
+          />
         )}
 
         <div className="grid gap-4 sm:grid-cols-[1fr_1.4fr]">
@@ -329,122 +295,18 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
           </span>
         </label>
 
-        <div>
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted">Split</p>
-            <Segmented value={d.splitType} onChange={(v) => set({ splitType: v })} options={(Object.keys(SPLIT_LABEL) as SplitType[]).map((v) => ({ value: v, label: SPLIT_LABEL[v] }))} className="w-64" />
-          </div>
-          <div className="mb-2 flex gap-2 text-xs">
-            <button
-              type="button"
-              className="font-bold text-brand-600 hover:underline"
-              onClick={() => {
-                setTouched(true);
-                set({ selected: defaultParticipants(members, occurredAt) });
-              }}
-            >
-              Everyone on the trip then
-            </button>
-            <span className="text-line">|</span>
-            <button
-              type="button"
-              className="font-bold text-brand-600 hover:underline"
-              onClick={() => {
-                setTouched(true);
-                set({ selected: [d.paidBy] });
-              }}
-            >
-              Only the payer
-            </button>
-          </div>
-          <ul className="divide-y divide-line rounded-xl border border-line">
-            {members.map((m) => {
-              const reason = Number.isNaN(occurredAt) ? null : ineligibleReason(m, occurredAt);
-              const checked = d.selected.includes(m.id);
-              const locked = !!reason && !isAdmin && !checked && !previousOverrides.includes(m.id);
-              const share = preview?.res.ok ? preview.res.value[m.id] : undefined;
-              return (
-                <li key={m.id} className={cn("flex items-center gap-3 px-3 py-2.5", locked && "bg-canvas")}>
-                  <input
-                    type="checkbox"
-                    aria-label={`Include ${m.displayName}`}
-                    className="h-5 w-5 shrink-0 accent-brand-600"
-                    checked={checked}
-                    disabled={locked}
-                    onChange={() => toggle(m.id)}
-                  />
-                  <Avatar name={m.displayName} color={m.color} size={28} className="ring-0" />
-                  <div className="min-w-0 flex-1">
-                    <p className={cn("truncate text-sm font-semibold", locked && "text-muted")}>
-                      {m.displayName}
-                      {m.id === me?.id && <span className="font-normal text-muted"> (you)</span>}
-                    </p>
-                    {reason && (
-                      <p className="flex flex-wrap items-center gap-1 text-[11px] font-semibold text-muted">
-                        {locked && <Lock className="h-3 w-3" />}
-                        {reason === "not-joined-yet" ? `Joined ${formatDateTime(m.joinedAt, tz)}` : `Left ${formatDateTime(m.leftAt!, tz)}`}
-                        {checked && (
-                          <Badge tone="warn">
-                            <ShieldCheck className="h-3 w-3" /> Admin override
-                          </Badge>
-                        )}
-                        {locked && " · only an Admin can include them"}
-                      </p>
-                    )}
-                  </div>
-                  {checked && d.splitType === "exact" && (
-                    <Input
-                      inputMode="decimal"
-                      aria-label={`Exact amount for ${m.displayName}`}
-                      className="h-9 w-28 text-right tabular"
-                      value={d.exact[m.id] ?? ""}
-                      placeholder="0"
-                      onChange={(e) => set({ exact: { ...d.exact, [m.id]: e.target.value } })}
-                    />
-                  )}
-                  {checked && d.splitType === "shares" && (
-                    <Input
-                      inputMode="numeric"
-                      aria-label={`Shares for ${m.displayName}`}
-                      className="h-9 w-16 text-center tabular"
-                      value={d.shares[m.id] ?? "1"}
-                      onChange={(e) => set({ shares: { ...d.shares, [m.id]: e.target.value.replace(/\D/g, "") } })}
-                    />
-                  )}
-                  {checked && d.splitType === "percent" && (
-                    <div className="relative">
-                      <Input
-                        inputMode="decimal"
-                        aria-label={`Percent for ${m.displayName}`}
-                        className="h-9 w-20 pr-6 text-right tabular"
-                        value={d.percent[m.id] ?? ""}
-                        placeholder="0"
-                        onChange={(e) => set({ percent: { ...d.percent, [m.id]: e.target.value } })}
-                      />
-                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted">%</span>
-                    </div>
-                  )}
-                  {checked && d.splitType !== "exact" && (
-                    <span className="w-20 text-right text-sm font-bold tabular text-ink">{share != null ? formatMoney(share, currency) : "–"}</span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {amountMinor && d.splitType === "exact" && (
-            <p className={cn("mt-2 text-sm font-semibold", exactSum === amountMinor ? "text-pos" : "text-neg")}>
-              {exactSum === amountMinor ? "✓ Adds up exactly" : exactSum < amountMinor ? `${formatMoney(amountMinor - exactSum, currency)} left to assign` : `${formatMoney(exactSum - amountMinor, currency)} too much`}
-            </p>
-          )}
-          {amountMinor && d.splitType === "percent" && (
-            <p className={cn("mt-2 text-sm font-semibold", percentSum === 10000 ? "text-pos" : "text-neg")}>{percentSum === 10000 ? "✓ 100%" : `${(percentSum / 100).toFixed(2)}% of 100%`}</p>
-          )}
-          {preview?.res.ok && d.splitType !== "exact" && (
-            <p className="mt-2 text-xs text-muted">
-              Shares add up to exactly {formatMoney(sumShares(preview.res.value), currency)}; any leftover paisa is assigned in join order.
-            </p>
-          )}
-        </div>
+        <ExpenseSplitEditor
+          draft={d}
+          amountMinor={amountMinor}
+          occurredAt={occurredAt}
+          previousOverrides={previousOverrides}
+          preview={preview}
+          onChange={set}
+          onSelect={(selected) => {
+            setTouched(true);
+            set({ selected });
+          }}
+        />
         {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</p>}
       </div>
     </Sheet>
