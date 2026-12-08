@@ -8,6 +8,7 @@ import { maxSettlement, settle, settlementKey } from "../settle";
 import { computeBalances, netMap } from "../balances";
 import { checkParticipants, defaultParticipants } from "../eligibility";
 import { settlementSchema } from "../../lib/schemas";
+import { csvCell } from "../../lib/csv";
 
 describe("Section 5 scenarios (same suite as /lab)", () => {
   for (const s of SCENARIOS) {
@@ -128,23 +129,50 @@ describe("settle-up payments can't be recorded twice", () => {
 });
 
 describe("settle-up idempotency key", () => {
-  it("is the same for everyone looking at the same suggestion at the same ledger revision", () => {
-    expect(settlementKey("K", "A", 200, 7)).toBe(settlementKey("K", "A", 200, 7));
+  const net = { A: 490000, R: -170000, K: -290000, N: -30000, Z: 0 };
+  it("is the same for everyone looking at the same suggestion (key order and zero balances don't matter)", async () => {
+    const shuffled = { Z: 0, N: -30000, K: -290000, R: -170000, A: 490000 };
+    expect(await settlementKey("K", "A", 200, 7, shuffled)).toBe(await settlementKey("K", "A", 200, 7, net));
   });
-  it("changes with every ledger revision, even if balances return to an earlier state (regression)", () => {
-    // Record ₹2 (rev 7 → 8), then a ₹2 expense restores the balances (rev 8 → 9): the next ₹2 gets a new key.
-    expect(settlementKey("K", "A", 200, 9)).not.toBe(settlementKey("K", "A", 200, 7));
+  it("changes with every ledger revision, even if balances return to an earlier state (regression)", async () => {
+    expect(await settlementKey("K", "A", 200, 9, net)).not.toBe(await settlementKey("K", "A", 200, 7, net));
   });
-  it("differs by payer, receiver and amount", () => {
-    const k = settlementKey("K", "A", 200, 7);
-    expect(settlementKey("R", "A", 200, 7)).not.toBe(k);
-    expect(settlementKey("K", "N", 200, 7)).not.toBe(k);
-    expect(settlementKey("K", "A", 300, 7)).not.toBe(k);
+  it("updates delivered out of order: an old suggestion paired with a fresh revision gets a different key (regression)", async () => {
+    // The browser has the new revision (8) but still shows balances from before someone's ₹2 payment.
+    const fresh = { ...net, A: net.A - 200, K: net.K + 200 };
+    const server = await settlementKey("K", "A", 200, 8, fresh);
+    expect(await settlementKey("K", "A", 200, 8, net)).not.toBe(server);
+    expect(await settlementKey("K", "A", 200, 8, fresh)).toBe(server);
   });
-  it("stays small and API-accepted for any group or ledger size", () => {
+  it("differs by payer, receiver and amount", async () => {
+    const k = await settlementKey("K", "A", 200, 7, net);
+    expect(await settlementKey("R", "A", 200, 7, net)).not.toBe(k);
+    expect(await settlementKey("K", "N", 200, 7, net)).not.toBe(k);
+    expect(await settlementKey("K", "A", 300, 7, net)).not.toBe(k);
+  });
+  it("stays a fixed, API-accepted size for any group or ledger size", async () => {
     const uid = (i: number) => `u${String(i).padStart(27, "0")}`; // Firebase uids are 28 chars
-    const key = settlementKey(uid(0), uid(1), 99999999999, 1_000_000_000);
-    expect(key.length).toBeLessThanOrEqual(100);
-    expect(settlementSchema.safeParse({ from: uid(0), to: uid(1), amountMinor: 1, idempotencyKey: key }).success).toBe(true);
+    const sizes = new Set<number>();
+    for (const people of [2, 70, 500]) {
+      const big: Record<string, number> = {};
+      for (let i = 0; i < people; i++) big[uid(i)] = (i % 2 ? 1 : -1) * (1234567 + i);
+      const key = await settlementKey(uid(0), uid(1), 1234567, 123456789, big);
+      sizes.add(key.length);
+      expect(key.length).toBeLessThanOrEqual(160);
+      expect(settlementSchema.safeParse({ from: uid(0), to: uid(1), amountMinor: 1, idempotencyKey: key }).success).toBe(true);
+    }
+    expect(sizes.size).toBe(1);
+  });
+});
+
+describe("CSV export cells", () => {
+  it("formula-like text opens as text, plain numbers stay numbers, quotes are escaped", () => {
+    expect(csvCell('=HYPERLINK("http://x")')).toBe(`"'=HYPERLINK(""http://x"")"`);
+    expect(csvCell("+91 cab")).toBe(`"'+91 cab"`);
+    expect(csvCell("@sum")).toBe(`"'@sum"`);
+    expect(csvCell("-cmd")).toBe(`"'-cmd"`);
+    expect(csvCell("-12.50")).toBe(`"-12.50"`);
+    expect(csvCell("1200.00")).toBe(`"1200.00"`);
+    expect(csvCell("Dinner")).toBe(`"Dinner"`);
   });
 });

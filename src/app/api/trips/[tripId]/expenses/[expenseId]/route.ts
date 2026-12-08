@@ -1,7 +1,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { formatMoney } from "@/domain/money";
 import { updateExpenseSchema } from "@/lib/schemas";
-import { HttpError, parse, route } from "@/lib/server/http";
+import { HttpError, parse, requireBaseVersion, route } from "@/lib/server/http";
 import { buildExpense, bumpLedger, expenseRef, loadTrip, logActivity, readMembers, requireOpen } from "@/lib/server/trips";
 import type { ExpenseDoc } from "@/lib/types";
 import { FieldValue } from "firebase-admin/firestore";
@@ -46,7 +46,8 @@ export const PATCH = route(async ({ user, params, body }) => {
   });
 });
 
-export const DELETE = route(async ({ user, params }) => {
+export const DELETE = route(async ({ req, user, params }) => {
+  const baseVersion = requireBaseVersion(req);
   const db = adminDb();
   await db.runTransaction(async (tx) => {
     const ctx = await loadTrip(tx, db, params.tripId, user);
@@ -55,6 +56,9 @@ export const DELETE = route(async ({ user, params }) => {
     if (!snap.exists) return;
     const e = snap.data() as ExpenseDoc;
     if (e.kind !== "settlement") requireOpen(ctx);
+    if (e.version !== baseVersion) {
+      throw new HttpError(409, "Someone changed this after you opened it. Check the latest version before deleting.", { latest: { ...e, id: snap.id } });
+    }
     if (!ctx.isAdmin && e.createdBy !== user.uid && e.paidBy !== ctx.me.id) {
       throw new HttpError(403, "Only the person who added or paid this, or an Admin, can delete it");
     }

@@ -170,11 +170,12 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
     if (!confirm(`Delete “${mode.expense.title}”? Balances will be recalculated for everyone.`)) return;
     setBusy(true);
     try {
-      await api(`/api/trips/${tripId}/expenses/${mode.expense.id}`, { method: "DELETE" });
+      await api(`/api/trips/${tripId}/expenses/${mode.expense.id}?baseVersion=${baseVersion}`, { method: "DELETE" });
       toast.success("Expense deleted");
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      if (e instanceof ApiError && e.status === 409 && (e.data as { latest?: ExpenseDoc })?.latest) setConflict((e.data as { latest: ExpenseDoc }).latest);
+      else setError(errorMessage(e));
     } finally {
       setBusy(false);
     }

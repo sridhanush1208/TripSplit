@@ -11,10 +11,11 @@ import type { ExpenseDoc } from "@/lib/types";
 /**
  * Record that `from` paid `to` (a settle-up payment). Allowed on closed trips too.
  * Idempotent: the client sends a key for the suggestion it saw (who, whom, amount and the trip's ledger
- * revision, which the server advances on every expense or settlement change, so a key never repeats). The key becomes the payment's document id and is checked in the same transaction
+ * revision, which the server advances on every expense or settlement change, so a key never repeats,
+ * plus a digest of the balances the suggestion was shown with). The key becomes the payment's document id and is checked in the same transaction
  * that writes it, so retries and concurrent saves of one suggestion return the existing record.
  * A first-time save must come from the current ledger: the server rebuilds the key from the live
- * revision and refuses a mismatch as stale (someone else recorded something in between), so two views
+ * revision and live balances and refuses a mismatch as stale (someone else recorded something in between), so two views
  * of the same suggestion from different moments can't both be recorded. Retries of a recorded payment
  * still return it, because the existing-record check comes first.
  * As a last guard the server refuses a payment larger than `from` still owes or `to` is still owed.
@@ -41,7 +42,7 @@ export const POST = route(async ({ user, params, body }) => {
     if (!from || !to) throw new HttpError(400, "Unknown person");
     const expenses = await readExpenses(tx, db, params.tripId);
     const net = netMap(computeBalances(members, expenses));
-    if (settlementKey(from.id, to.id, input.amountMinor, ctx.trip.ledgerRev ?? 0) !== input.idempotencyKey) {
+    if ((await settlementKey(from.id, to.id, input.amountMinor, ctx.trip.ledgerRev ?? 0, net)) !== input.idempotencyKey) {
       throw new HttpError(409, "Balances changed since this suggestion was shown (someone recorded a payment or expense). Check the updated plan and try again.", {
         stale: true,
       });

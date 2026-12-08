@@ -132,12 +132,21 @@ export function maxSettlement(net: Record<string, number>, from: string, to: str
 }
 
 /**
- * Idempotency key for recording one suggested payment: who pays whom, how much, and the trip's ledger
- * revision (a counter the server advances on every expense or settlement change). Everyone looking at
- * the same suggestion gets the same key, so double taps, retries and two people pressing "Mark as paid"
- * record it once. The revision only ever increases, so a genuinely new payment always gets a new key,
- * even when balances return to an earlier state. Fixed size for any group.
+ * Idempotency key for recording one suggested payment: who pays whom, how much, the trip's ledger
+ * revision (a counter the server advances on every expense or settlement change) and a SHA-256 digest
+ * of the balances the suggestion was computed from. Everyone looking at the same suggestion gets the
+ * same key, so double taps, retries and two people pressing "Mark as paid" record it once. The revision
+ * only ever increases, so a genuinely new payment always gets a new key. The digest binds the key to the
+ * balances actually shown: the browser receives the revision and the expenses through separate live
+ * listeners, and an old suggestion paired with a fresh revision must not pass. Fixed size for any group.
  */
-export function settlementKey(from: string, to: string, amountMinor: number, ledgerRev: number): string {
-  return `v3|${from}>${to}|${amountMinor}|r${ledgerRev}`;
+export async function settlementKey(from: string, to: string, amountMinor: number, ledgerRev: number, net: Record<string, number>): Promise<string> {
+  const state = Object.keys(net)
+    .filter((k) => net[k] !== 0)
+    .sort()
+    .map((k) => `${k}:${net[k]}`)
+    .join(",");
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(state));
+  const hex = Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `v4|${from}>${to}|${amountMinor}|r${ledgerRev}|${hex}`;
 }

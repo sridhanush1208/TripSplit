@@ -172,7 +172,7 @@ export default function RoutePage() {
     const next = arrayMove(ids, from, to);
     setPending(next);
     try {
-      await api(`/api/trips/${tripId}/stops/${active.id}/move`, { body: { toIndex: to } });
+      await api(`/api/trips/${tripId}/stops/${active.id}/move`, { body: { afterStopId: to === 0 ? null : next[to - 1] } });
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -183,7 +183,7 @@ export default function RoutePage() {
   async function remove(stop: StopDoc) {
     if (!confirm(`Remove ${stop.name} from the route? The journeys around it will be joined up.`)) return;
     try {
-      await api(`/api/trips/${tripId}/stops/${stop.id}`, { method: "DELETE" });
+      await api(`/api/trips/${tripId}/stops/${stop.id}?baseVersion=${stop.version}`, { method: "DELETE" });
       toast.success(`${stop.name} removed`);
     } catch (err) {
       toast.error(errorMessage(err));

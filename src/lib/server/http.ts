@@ -67,6 +67,14 @@ export function route<T>(fn: (args: { req: Request; user: AuthedUser; params: Re
   };
 }
 
+/** Deletes must say which version the screen showed (`?baseVersion=N`), so a stale screen can't delete newer edits. */
+export function requireBaseVersion(req: Request): number {
+  const raw = new URL(req.url).searchParams.get("baseVersion");
+  const v = raw == null ? NaN : Number(raw);
+  if (!Number.isInteger(v) || v < 1) throw new HttpError(400, "Missing the version you're deleting (baseVersion)");
+  return v;
+}
+
 export function parse<T>(schema: ZodType<T>, body: unknown): T {
   return schema.parse(body);
 }

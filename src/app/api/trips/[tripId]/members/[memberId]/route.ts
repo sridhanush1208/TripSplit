@@ -20,6 +20,11 @@ export const PATCH = route(async ({ user, params, body }) => {
     if (!isSelf && !ctx.isAdmin) throw new HttpError(403, "You can only edit your own profile");
     if (adminOnly && ctx.trip.status === "closed") throw new HttpError(409, "Reopen the trip to change membership");
 
+    if (input.joinedAt !== undefined || input.leftAt !== undefined) {
+      const finalJoined = input.joinedAt ?? target.joinedAt;
+      const finalLeft = input.leftAt !== undefined ? input.leftAt : (target.leftAt ?? null);
+      if (finalLeft != null && finalLeft <= finalJoined) throw new HttpError(400, "Leave time must be after the join time");
+    }
     const update: Record<string, unknown> = {};
     const notes: string[] = [];
     if (input.displayName !== undefined) update.displayName = input.displayName;
@@ -29,8 +34,6 @@ export const PATCH = route(async ({ user, params, body }) => {
       notes.push("join time");
     }
     if (input.leftAt !== undefined) {
-      const joinedAt = input.joinedAt ?? target.joinedAt;
-      if (input.leftAt !== null && input.leftAt <= joinedAt) throw new HttpError(400, "Leave time must be after the join time");
       update.leftAt = input.leftAt;
       notes.push(input.leftAt === null ? "marked as active again" : "marked as left");
     }

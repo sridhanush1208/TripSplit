@@ -64,7 +64,8 @@ export const updateStopSchema = z.object({
   notes: z.string().max(500).optional(),
 });
 
-export const moveStopSchema = z.object({ toIndex: z.number().int().min(0) });
+/** Place the stop right after `afterStopId` (null = first). A neighbour id keeps its meaning even if someone inserts a stop meanwhile. */
+export const moveStopSchema = z.object({ afterStopId: z.string().min(1).nullable() });
 
 export const updateLegSchema = z.object({
   baseVersion: z.number().int(),

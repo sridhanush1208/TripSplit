@@ -25,7 +25,8 @@ export function SettlementPlan({ compact = false }: { compact?: boolean }) {
     if (!confirm(`Record that ${a} paid ${b} ${formatMoney(amountMinor, currency)}?`)) return;
     setBusy(`${from}-${to}`);
     try {
-      const idempotencyKey = settlementKey(from, to, amountMinor, trip.ledgerRev ?? 0);
+      // The suggestion's own balances (`net`) are bound into the key with the revision.
+      const idempotencyKey = await settlementKey(from, to, amountMinor, trip.ledgerRev ?? 0, net);
       const r = await api<{ duplicate?: boolean }>(`/api/trips/${tripId}/settlements`, { body: { from, to, amountMinor, idempotencyKey } });
       if (r.duplicate) toast.message(`Already recorded: ${a} paid ${b}`);
       else toast.success(`Recorded: ${a} paid ${b}`);
@@ -39,7 +40,7 @@ export function SettlementPlan({ compact = false }: { compact?: boolean }) {
   async function undo(id: string) {
     setBusy(id);
     try {
-      await api(`/api/trips/${tripId}/expenses/${id}`, { method: "DELETE" });
+      await api(`/api/trips/${tripId}/expenses/${id}?baseVersion=${payments.find((p) => p.id === id)?.version ?? 1}`, { method: "DELETE" });
       toast.success("Payment removed");
     } catch (e) {
       toast.error(errorMessage(e));

@@ -1,5 +1,5 @@
 import { updateStopSchema } from "@/lib/schemas";
-import { HttpError, parse, route } from "@/lib/server/http";
+import { HttpError, parse, requireBaseVersion, route } from "@/lib/server/http";
 import { routeTransaction, stopRef } from "@/lib/server/trips";
 
 export const PATCH = route(async ({ user, params, body }) => {
@@ -25,10 +25,14 @@ export const PATCH = route(async ({ user, params, body }) => {
   });
 });
 
-export const DELETE = route(async ({ user, params }) => {
+export const DELETE = route(async ({ req, user, params }) => {
+  const baseVersion = requireBaseVersion(req);
   return routeTransaction(params.tripId, user, async ({ tx, db, stops }) => {
     const current = stops.find((s) => s.id === params.stopId);
     if (!current) return { newStops: stops, result: { ok: true } };
+    if (current.version !== baseVersion) {
+      throw new HttpError(409, "Someone changed this stop after you opened it. Check it before removing.", { latest: current });
+    }
     if (stops.length <= 2) throw new HttpError(409, "A route needs at least an origin and a destination");
     tx.delete(stopRef(db, params.tripId, params.stopId));
     return { newStops: stops.filter((s) => s.id !== current.id), result: { ok: true }, activity: `removed stop ${current.name}` };

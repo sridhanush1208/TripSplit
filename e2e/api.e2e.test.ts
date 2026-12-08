@@ -140,6 +140,17 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     }
   });
 
+  it("membership times are validated on their final values, whichever field changes", async () => {
+    const r = await call(aman, "POST", `/api/trips/${tripId}/members`, { displayName: "Placeholder", joinedAt: at("2026-12-02T10:00") });
+    expect(r.status).toBe(200);
+    const m = r.json.memberId;
+    expect((await call(aman, "PATCH", `/api/trips/${tripId}/members/${m}`, { leftAt: at("2026-12-03T10:00") })).status).toBe(200);
+    // Only joinedAt changes, but it would land after the existing leave time.
+    const bad = await call(aman, "PATCH", `/api/trips/${tripId}/members/${m}`, { joinedAt: at("2026-12-04T10:00") });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error).toMatch(/after the join time/);
+  });
+
   it("records the hotel (fixed cost) and Day 2 dinner; Neha is not charged", async () => {
     const hotel = await call(aman, "POST", `/api/trips/${tripId}/expenses`, {
       title: "Jaipur hotel",
@@ -173,7 +184,7 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     expect(r.status).toBe(403);
     const ok = await call(aman, "POST", `/api/trips/${tripId}/expenses`, body);
     expect(ok.status).toBe(200);
-    expect((await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${ok.json.expenseId}`)).status).toBe(200);
+    expect((await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${ok.json.expenseId}?baseVersion=1`)).status).toBe(200);
   });
 
   it("Day 3: Ajmer is inserted between Jaipur and Pushkar; legs update for everyone", async () => {
@@ -185,6 +196,27 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     const legs = await list<Leg>(`trips/${tripId}/legs`);
     const byPair = Object.fromEntries(legs.map((l) => [`${s.find((x) => x.id === l.fromId)?.name}>${s.find((x) => x.id === l.toId)?.name}`, l.mode]));
     expect(byPair).toEqual({ "Delhi>Jaipur": "train", "Jaipur>Ajmer": "car", "Ajmer>Pushkar": "car", "Pushkar>Udaipur": "bus" });
+  });
+
+  it("reorders by neighbour (not index) and refuses deletes from a stale screen", async () => {
+    let s = await orderedStops(tripId);
+    const names = () => s.map((x) => x.name);
+    // Move Ajmer after Pushkar, then back after Jaipur, by naming the neighbour.
+    expect((await call(riya, "POST", `/api/trips/${tripId}/stops/${ids.ajmer}/move`, { afterStopId: ids.pushkar })).status).toBe(200);
+    s = await orderedStops(tripId);
+    expect(names()).toEqual(["Delhi", "Jaipur", "Pushkar", "Ajmer", "Udaipur"]);
+    expect((await call(karan, "POST", `/api/trips/${tripId}/stops/${ids.ajmer}/move`, { afterStopId: ids.jaipur })).status).toBe(200);
+    s = await orderedStops(tripId);
+    expect(names()).toEqual(["Delhi", "Jaipur", "Ajmer", "Pushkar", "Udaipur"]);
+    // A neighbour that no longer exists means the route changed under the drag: refused, nothing moves.
+    expect((await call(riya, "POST", `/api/trips/${tripId}/stops/${ids.ajmer}/move`, { afterStopId: "gone-stop" })).status).toBe(409);
+    // Stale stop delete: Karan's screen shows version 1, Riya has since edited the stop.
+    const ajmer = s.find((x) => x.id === ids.ajmer) as Stop & { version: number };
+    expect((await call(riya, "PATCH", `/api/trips/${tripId}/stops/${ids.ajmer}`, { notes: "Dargah at 7am", baseVersion: ajmer.version })).status).toBe(200);
+    expect((await call(karan, "DELETE", `/api/trips/${tripId}/stops/${ids.ajmer}?baseVersion=${ajmer.version}`)).status).toBe(409);
+    expect((await call(karan, "DELETE", `/api/trips/${tripId}/stops/${ids.ajmer}`)).status).toBe(400);
+    expect(names()).toContain("Ajmer");
+    expect((await orderedStops(tripId)).map((x) => x.name)).toEqual(["Delhi", "Jaipur", "Ajmer", "Pushkar", "Udaipur"]);
   });
 
   it("Day 4: Karan pays the scooter, split among all four", async () => {
@@ -233,7 +265,7 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     const chai = all.find((e) => e.id === r.json.expenseId)!;
     expect(Object.values(chai.sharesMinor).reduce((s, v) => s + v, 0)).toBe(10000);
     expect(Object.values(chai.sharesMinor).sort()).toEqual([3333, 3333, 3334]);
-    await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${r.json.expenseId}`);
+    await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${r.json.expenseId}?baseVersion=1`);
   });
 
   it("exact split that doesn't add up is rejected", async () => {
@@ -265,7 +297,7 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     ]);
   });
 
-  // Settle-up keys are built exactly as the app builds them: from the trip's current ledger revision.
+  // Settle-up keys are built exactly as the app builds them: ledger revision + the balances on screen.
   const people = () => [aman, riya, karan, neha].map((u) => ({ id: u.uid }));
   const netNow = async () => netMap(computeBalances(people(), await list<Expense>(`trips/${tripId}/expenses`)));
   const ledgerRev = async () => {
@@ -273,7 +305,7 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     const j = (await r.json()) as { fields: Record<string, FsValue> };
     return j.fields.ledgerRev ? (decode(j.fields.ledgerRev) as number) : 0;
   };
-  const keyFor = async (from: User, to: User, amountMinor: number) => settlementKey(from.uid, to.uid, amountMinor, await ledgerRev());
+  const keyFor = async (from: User, to: User, amountMinor: number) => settlementKey(from.uid, to.uid, amountMinor, await ledgerRev(), await netNow());
   const pay = (as: User, from: User, to: User, amountMinor: number, idempotencyKey: string) =>
     call(as, "POST", `/api/trips/${tripId}/settlements`, { from: from.uid, to: to.uid, amountMinor, idempotencyKey });
   const settlementsBy = async (u: User) => (await list<Expense>(`trips/${tripId}/expenses`)).filter((e) => e.kind === "settlement" && e.paidBy === u.uid);
@@ -326,6 +358,11 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     const stale = await pay(aman, karan, aman, 200, staleKey);
     expect(stale.status).toBe(409);
     expect(stale.json.error).toMatch(/changed/);
+    // Out of order: the browser already has the new revision but still shows the old balances.
+    const oldBalances = netMap(computeBalances(people(), (await list<Expense>(`trips/${tripId}/expenses`)).filter((e) => e.id !== unrelated.json.id)));
+    const mixed = await pay(aman, karan, aman, 200, await settlementKey(karan.uid, aman.uid, 200, await ledgerRev(), oldBalances));
+    expect(mixed.status).toBe(409);
+    expect(mixed.json.error).toMatch(/changed/);
     const fresh = await pay(karan, karan, aman, 200, await keyFor(karan, aman, 200));
     expect(fresh.status).toBe(200);
     expect(await settlementsBy(karan)).toHaveLength(4);
@@ -358,6 +395,21 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     expect(secondPay.json.duplicate).toBeFalsy();
     expect(secondPay.json.id).not.toBe(firstPay.json.id);
     expect((await netNow())[karan.uid]).toBe(before + 200);
+  });
+
+  it("a delete from a stale screen can't wipe out a newer edit", async () => {
+    const created = await call(aman, "POST", `/api/trips/${tripId}/expenses`, { title: "Snacks", amountMinor: 600, category: "food", occurredAt: at("2026-12-06T10:00"), paidBy: aman.uid, splitType: "equal", participants: [aman.uid, karan.uid] });
+    expect(created.status).toBe(200);
+    const id = created.json.expenseId;
+    const edit = await call(aman, "PATCH", `/api/trips/${tripId}/expenses/${id}`, { title: "Snacks and water", amountMinor: 800, category: "food", occurredAt: at("2026-12-06T10:00"), paidBy: aman.uid, splitType: "equal", participants: [aman.uid, karan.uid], baseVersion: 1 });
+    expect(edit.status).toBe(200);
+    const stale = await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${id}?baseVersion=1`);
+    expect(stale.status).toBe(409);
+    expect(stale.json.data.latest.title).toBe("Snacks and water");
+    expect((await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${id}`)).status).toBe(400);
+    expect((await list<Expense>(`trips/${tripId}/expenses`)).some((e) => e.id === id)).toBe(true);
+    expect((await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${id}?baseVersion=2`)).status).toBe(200);
+    expect((await list<Expense>(`trips/${tripId}/expenses`)).some((e) => e.id === id)).toBe(false);
   });
 
   it("a settle-up payment without an idempotency key is refused", async () => {

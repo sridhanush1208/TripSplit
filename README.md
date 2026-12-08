@@ -68,7 +68,7 @@ When the Admin closes the trip (a live preview is available any time):
 - **Day-wise trend** (daily bars + running total line).
 - Spending by stop.
 - **Settlement plan**: exactly who pays whom and how much, using the minimum number of payments (exact for up to 16 people with a non-zero balance, labelled "Minimum payments"; above that a greedy plan labelled "Simplified settlement"), with a "N debts → M payments" summary. Payments can be marked as paid (and undone).
-- Export to **CSV** and **Print / PDF**.
+- Export to **CSV** (spreadsheet-safe: text starting with `=`, `+`, `-` or `@` is prefixed so it never runs as a formula) and **Print / PDF**.
 
 ---
 
@@ -84,6 +84,7 @@ All money logic lives in [`src/domain/`](src/domain) as pure, deterministic Type
 ### Late joiners and early leavers ([`eligibility.ts`](src/domain/eligibility.ts))
 - Every expense has a **date and time** (`occurredAt`). Each member has `joinedAt` and optionally `leftAt`.
 - A member is included **by default** only when `joinedAt ≤ occurredAt < leftAt`. This uses **timestamps, not calendar days**: if Neha joins at 14:00 on Day 4, a 10:00 breakfast that day excludes her and a 19:00 dinner includes her.
+- Join and leave times are checked as a pair: whichever one an Admin changes, the server refuses a leave time that isn't after the join time.
 - In the expense form, people outside their window are greyed out with "Joined 5 Dec, 2:00 pm" / "Left …". **Only a Trip Admin can tick them**; the server enforces this and records the inclusion as an override (shown with an "Override" badge).
 - **Saved shares are history.** When an expense is saved, each person's final share is stored with it (`sharesMinor`). Later membership changes never silently rewrite old expenses. If an Admin marks someone as left from a past time, the app lists the saved expenses that still include them so the Admin can decide to edit them.
 - Times are stored in UTC and shown in the trip's timezone.
@@ -103,7 +104,9 @@ Known-answer check: debtors owe ₹8, ₹7, ₹3 and creditors are owed ₹10, �
 ### Concurrency (two people editing at once)
 - Every stop, leg and expense is its own document, so edits to different items never collide.
 - Every edit carries the version it started from. If someone else saved first, the server rejects the stale write (HTTP 409) and the form shows **the latest saved version next to your preserved draft**: *Use their version* or *Keep my draft*. Nothing is silently overwritten.
-- **Settle-up payments can't be recorded twice.** Each *Mark as paid* sends an **idempotency key**: who pays whom, how much, and the trip's **ledger revision** ([`settle.ts`](src/domain/settle.ts) `settlementKey`). The server advances that revision in the same transaction as every expense or payment change, so it only ever increases: a genuinely new payment always gets a new key, even when balances return to an earlier state. The server turns the key into the payment's document id and checks it in the same Firestore transaction that writes the payment. Double taps, network retries and two people recording the same suggestion at once all return the one existing record, even for a small partial amount. A **first-time save must match the current ledger**: the server rebuilds the key from the live revision inside the transaction and refuses a mismatch as stale, so two views of the same suggestion from different moments (before and after someone else's payment) can't both be recorded; the stale view is asked to check the updated plan. Retries of an already-recorded payment still return it. As a last guard, the server refuses any payment larger than the payer still owes or the receiver is still owed.
+- **Settle-up payments can't be recorded twice.** Each *Mark as paid* sends an **idempotency key**: who pays whom, how much, the trip's **ledger revision** and a **SHA-256 digest of the balances the suggestion was computed from** ([`settle.ts`](src/domain/settle.ts) `settlementKey`; fixed size for any group). The server advances that revision in the same transaction as every expense or payment change, so it only ever increases: a genuinely new payment always gets a new key, even when balances return to an earlier state. The server turns the key into the payment's document id and checks it in the same Firestore transaction that writes the payment. Double taps, network retries and two people recording the same suggestion at once all return the one existing record, even for a small partial amount. A **first-time save must match the current ledger**: the server rebuilds the key from the live revision and live balances inside the transaction and refuses a mismatch as stale. Binding both matters because the browser receives the revision and the expenses through separate live listeners: a fresh revision shown next to old balances is refused too. So so two views of the same suggestion from different moments (before and after someone else's payment) can't both be recorded; the stale view is asked to check the updated plan. Retries of an already-recorded payment still return it. As a last guard, the server refuses any payment larger than the payer still owes or the receiver is still owed.
+- **Deletes are versioned too.** Deleting an expense, payment or stop sends the version the screen showed (`?baseVersion=N`); if someone edited it meanwhile the server refuses with 409 and the latest version, so a stale screen can't wipe out a newer edit.
+- **Reorder names the neighbour, not an index**: a drag says "place after stop X", which keeps its meaning even if someone inserted a stop meanwhile; if X was removed the move is refused and nothing changes.
 - Route inserts, deletes and reorders update the stop order **and all affected legs in a single Firestore transaction**. Stop order uses fractional indexing, so inserting between two stops never renumbers the rest.
 
 ### Security
@@ -182,7 +185,7 @@ e2e/                 end-to-end API test of the Rajasthan scenario
 
 ## Run it locally
 
-Requirements: Node.js 22 (pinned in `package.json` `engines`), Java 11+ (only for the Firebase emulators).
+Requirements: Node.js 22 (pinned in `package.json` `engines`), JDK 21+ (only for the Firebase emulators; the Firebase CLI refuses older Java).
 
 ```bash
 npm install
@@ -236,7 +239,7 @@ See [`.env.example`](.env.example). No secrets are committed.
 ## Testing
 
 ```bash
-npm test            # 36 unit tests: every Section 5 scenario, the Rajasthan release test, same-minute join and duplicate-payment regressions, the Gemini client
+npm test            # 38 unit tests: every Section 5 scenario, the Rajasthan release test, same-minute join and duplicate-payment regressions, the Gemini client
 npm run test:e2e    # 22 end-to-end API checks against the running app + emulators
 E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 22 checks against the live deployment
 npm run lint
@@ -253,9 +256,9 @@ npm run typecheck
 | Neha | Charged only ₹300 for the scooter, nothing for the hotel or Day 2 dinner |
 | Route after Day 3 | Delhi → Jaipur → Ajmer → Pushkar → Udaipur, legs train / cab / cab / bus |
 
-The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments; the same payment saved twice at once, or retried, is recorded only once (a small partial payment included); a payment without an idempotency key is refused.
+The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments; the same payment saved twice at once, or retried, is recorded only once (a small partial payment included); a payment without an idempotency key is refused; a delete from a stale screen is refused with the latest version; a reorder by neighbour lands in the right place and a missing neighbour is refused; a join time moved past the existing leave time is refused.
 
-All 22 checks pass against the live deployment (real Firebase, five separate users), including two simultaneous *Mark as paid* saves of the same payment, a ₹2 partial payment sent four times with one key (recorded once), a save from a view made stale by another payment (refused), a retry after balances moved on (returns the original), and a second identical ₹2 payment after an expense put the balances back where they were (recorded as a new payment).
+All 25 checks pass against the live deployment (real Firebase, five separate users), including two simultaneous *Mark as paid* saves of the same payment, a ₹2 partial payment sent four times with one key (recorded once), a save from a view made stale by another payment (refused), a fresh revision paired with old balances (refused), a retry after balances moved on (returns the original), and a second identical ₹2 payment after an expense put the balances back where they were (recorded as a new payment).
 
 **Two-session manual test** (live URL): open the same trip in two browsers (e.g. one normal, one private window as a guest who joined by code). Insert a stop and change a travel mode in one: the other updates instantly. Edit the same expense in both and save both: the second shows the conflict panel with your draft preserved.
 

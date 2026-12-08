@@ -13,6 +13,7 @@ import { computeAnalytics } from "@/domain/analytics";
 import { formatMoney, minorToDecimalString } from "@/domain/money";
 import { formatDateTime } from "@/domain/time";
 import { api, errorMessage } from "@/lib/client/api";
+import { csvCell } from "@/lib/csv";
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -62,7 +63,7 @@ export default function SummaryPage() {
         e.splitType,
         ...members.map((m) => (e.sharesMinor[m.id] != null ? minorToDecimalString(e.sharesMinor[m.id], currency) : "")),
       ]);
-    const csv = [header, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const link = document.createElement("a");
     link.href = url;
