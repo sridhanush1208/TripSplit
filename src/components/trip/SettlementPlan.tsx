@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Avatar, Badge, Button, Card, EmptyState } from "@/components/ui";
 import { computeBalances, netMap } from "@/domain/balances";
 import { formatMoney } from "@/domain/money";
-import { rawDebtCount, settle } from "@/domain/settle";
+import { rawDebtCount, settle, settlementKey } from "@/domain/settle";
 import { formatDateTime } from "@/domain/time";
 import { api, errorMessage } from "@/lib/client/api";
 import { useTrip } from "./TripProvider";
@@ -14,7 +14,8 @@ import { useTrip } from "./TripProvider";
 export function SettlementPlan({ compact = false }: { compact?: boolean }) {
   const { members, expenses, memberById, currency, tripId, tz, me } = useTrip();
   const [busy, setBusy] = useState<string | null>(null);
-  const plan = useMemo(() => settle(netMap(computeBalances(members, expenses))), [members, expenses]);
+  const net = useMemo(() => netMap(computeBalances(members, expenses)), [members, expenses]);
+  const plan = useMemo(() => settle(net), [net]);
   const raw = useMemo(() => rawDebtCount(expenses), [expenses]);
   const payments = expenses.filter((e) => e.kind === "settlement");
 
@@ -24,8 +25,10 @@ export function SettlementPlan({ compact = false }: { compact?: boolean }) {
     if (!confirm(`Record that ${a} paid ${b} ${formatMoney(amountMinor, currency)}?`)) return;
     setBusy(`${from}-${to}`);
     try {
-      await api(`/api/trips/${tripId}/settlements`, { body: { from, to, amountMinor } });
-      toast.success(`Recorded: ${a} paid ${b}`);
+      const idempotencyKey = settlementKey(from, to, amountMinor, net);
+      const r = await api<{ duplicate?: boolean }>(`/api/trips/${tripId}/settlements`, { body: { from, to, amountMinor, idempotencyKey } });
+      if (r.duplicate) toast.message(`Already recorded: ${a} paid ${b}`);
+      else toast.success(`Recorded: ${a} paid ${b}`);
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {

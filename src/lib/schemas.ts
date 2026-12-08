@@ -96,6 +96,8 @@ export const settlementSchema = z.object({
   to: z.string().min(1),
   amountMinor: z.number().int().positive(),
   occurredAt: z.number().int().optional(),
+  /** Same key = same payment: retries and concurrent saves of one suggestion record it once. */
+  idempotencyKey: z.string().min(8, "Missing payment key").max(2000),
 });
 
 export type CreateTripInput = z.infer<typeof createTripSchema>;

@@ -130,3 +130,18 @@ export function rawDebtCount(expenses: { kind: string; paidBy: MemberId; sharesM
 export function maxSettlement(net: Record<string, number>, from: string, to: string): number {
   return Math.max(0, Math.min(-(net[from] ?? 0), net[to] ?? 0));
 }
+
+/**
+ * Idempotency key for recording one suggested payment: who pays whom, how much, and the balances the
+ * suggestion was computed from. Everyone looking at the same suggestion gets the same key, so double
+ * taps, retries and two people pressing "Mark as paid" record it once. After any payment or expense the
+ * balances change, so a genuinely new payment gets a new key.
+ */
+export function settlementKey(from: string, to: string, amountMinor: number, net: Record<string, number>): string {
+  const state = Object.keys(net)
+    .filter((k) => net[k] !== 0)
+    .sort()
+    .map((k) => `${k}:${net[k]}`)
+    .join(",");
+  return `v1|${from}>${to}|${amountMinor}|${state}`;
+}

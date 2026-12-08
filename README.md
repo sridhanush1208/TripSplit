@@ -103,7 +103,7 @@ Known-answer check: debtors owe ₹8, ₹7, ₹3 and creditors are owed ₹10, �
 ### Concurrency (two people editing at once)
 - Every stop, leg and expense is its own document, so edits to different items never collide.
 - Every edit carries the version it started from. If someone else saved first, the server rejects the stale write (HTTP 409) and the form shows **the latest saved version next to your preserved draft**: *Use their version* or *Keep my draft*. Nothing is silently overwritten.
-- **Settle-up payments can't be recorded twice.** Inside a transaction the server recomputes live balances and refuses a payment larger than the payer still owes or the receiver is still owed. If two people tap *Mark as paid* on the same suggestion at once, or a request is retried, exactly one payment is recorded and the other gets a clear message. Partial payments still work.
+- **Settle-up payments can't be recorded twice.** Each *Mark as paid* sends an **idempotency key**: who pays whom, how much, and the balances the suggestion was computed from ([`settle.ts`](src/domain/settle.ts) `settlementKey`). The server turns the key into the payment's document id and checks it in the same Firestore transaction that writes the payment. Double taps, network retries and two people recording the same suggestion at once all return the one existing record, even for a small partial amount. As a second guard, the server refuses any payment larger than the payer still owes or the receiver is still owed.
 - Route inserts, deletes and reorders update the stop order **and all affected legs in a single Firestore transaction**. Stop order uses fractional indexing, so inserting between two stops never renumbers the rest.
 
 ### Security
@@ -236,9 +236,9 @@ See [`.env.example`](.env.example). No secrets are committed.
 ## Testing
 
 ```bash
-npm test            # 32 unit tests: every Section 5 scenario, the Rajasthan release test, same-minute join and duplicate-payment regressions, the Gemini client
-npm run test:e2e    # 17 end-to-end API checks against the running app + emulators
-E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 17 checks against the live deployment
+npm test            # 35 unit tests: every Section 5 scenario, the Rajasthan release test, same-minute join and duplicate-payment regressions, the Gemini client
+npm run test:e2e    # 19 end-to-end API checks against the running app + emulators
+E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 19 checks against the live deployment
 npm run lint
 npm run typecheck
 ```
@@ -253,9 +253,9 @@ npm run typecheck
 | Neha | Charged only ₹300 for the scooter, nothing for the hotel or Day 2 dinner |
 | Route after Day 3 | Delhi → Jaipur → Ajmer → Pushkar → Udaipur, legs train / cab / cab / bus |
 
-The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments; the same payment saved twice at once is recorded only once.
+The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments; the same payment saved twice at once, or retried, is recorded only once (a small partial payment included); a payment without an idempotency key is refused.
 
-All 17 checks pass against the live deployment (real Firebase, five separate users), including two simultaneous *Mark as paid* saves of the same payment: exactly one is recorded.
+All 19 checks pass against the live deployment (real Firebase, five separate users), including two simultaneous *Mark as paid* saves of the same payment, and a ₹2 partial payment sent four times with one key: each is recorded exactly once.
 
 **Two-session manual test** (live URL): open the same trip in two browsers (e.g. one normal, one private window as a guest who joined by code). Insert a stop and change a travel mode in one: the other updates instantly. Edit the same expense in both and save both: the second shows the conflict panel with your draft preserved.
 

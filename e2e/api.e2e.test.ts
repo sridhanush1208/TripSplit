@@ -266,7 +266,7 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
   });
 
   it("settle-up payments can still be recorded after closing", async () => {
-    const r = await call(neha, "POST", `/api/trips/${tripId}/settlements`, { from: neha.uid, to: aman.uid, amountMinor: 30000 });
+    const r = await call(neha, "POST", `/api/trips/${tripId}/settlements`, { from: neha.uid, to: aman.uid, amountMinor: 30000, idempotencyKey: `e2e-${tripId}-neha-aman-300` });
     expect(r.status).toBe(200);
     const all = await list<Expense>(`trips/${tripId}/expenses`);
     const net = netMap(computeBalances([aman, riya, karan, neha].map((u) => ({ id: u.uid })), all));
@@ -274,17 +274,46 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
   });
 
   it("the same suggested payment saved twice at once is recorded only once", async () => {
-    const pay = () => call(riya, "POST", `/api/trips/${tripId}/settlements`, { from: riya.uid, to: aman.uid, amountMinor: 170000 });
-    const statuses = (await Promise.all([pay(), pay()])).map((r) => r.status).sort();
-    expect(statuses).toEqual([200, 409]);
-    const retry = await pay();
-    expect(retry.status).toBe(409);
-    expect(retry.json.error).toMatch(/already/);
+    const body = { from: riya.uid, to: aman.uid, amountMinor: 170000, idempotencyKey: `e2e-${tripId}-riya-aman-1700` };
+    const pay = (u: User) => call(u, "POST", `/api/trips/${tripId}/settlements`, body);
+    const both = await Promise.all([pay(riya), pay(aman)]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect(both[0].json.id).toBe(both[1].json.id);
+    const retry = await pay(riya);
+    expect(retry.status).toBe(200);
+    expect(retry.json.duplicate).toBe(true);
+    // A different key can't sneak the same payment in either: Riya no longer owes Aman anything.
+    const other = await call(riya, "POST", `/api/trips/${tripId}/settlements`, { ...body, idempotencyKey: `e2e-${tripId}-riya-aman-1700-other` });
+    expect(other.status).toBe(409);
+    expect(other.json.error).toMatch(/already/);
     const all = await list<Expense>(`trips/${tripId}/expenses`);
     expect(all.filter((e) => e.kind === "settlement" && e.paidBy === riya.uid)).toHaveLength(1);
     const net = netMap(computeBalances([aman, riya, karan, neha].map((u) => ({ id: u.uid })), all));
     expect(net[riya.uid]).toBe(0);
     expect(net[aman.uid]).toBe(290000);
+  });
+
+  it("a small payment retried with the same key is recorded once; a new key is a new payment", async () => {
+    // Karan owes Aman ₹2,900, so a ₹2 payment fits the balance check twice: only the key can catch the retry.
+    const settlementsBy = async (uid: string) => (await list<Expense>(`trips/${tripId}/expenses`)).filter((e) => e.kind === "settlement" && e.paidBy === uid);
+    const body = { from: karan.uid, to: aman.uid, amountMinor: 200, idempotencyKey: `e2e-${tripId}-karan-aman-2-a` };
+    const first = await call(karan, "POST", `/api/trips/${tripId}/settlements`, body);
+    const retry = await call(karan, "POST", `/api/trips/${tripId}/settlements`, body);
+    const [c1, c2] = await Promise.all([call(aman, "POST", `/api/trips/${tripId}/settlements`, body), call(karan, "POST", `/api/trips/${tripId}/settlements`, body)]);
+    for (const r of [first, retry, c1, c2]) expect(r.status).toBe(200);
+    expect(new Set([first, retry, c1, c2].map((r) => r.json.id)).size).toBe(1);
+    expect(await settlementsBy(karan.uid)).toHaveLength(1);
+    const second = await call(karan, "POST", `/api/trips/${tripId}/settlements`, { ...body, idempotencyKey: `e2e-${tripId}-karan-aman-2-b` });
+    expect(second.status).toBe(200);
+    expect(second.json.id).not.toBe(first.json.id);
+    expect(await settlementsBy(karan.uid)).toHaveLength(2);
+    const net = netMap(computeBalances([aman, riya, karan, neha].map((u) => ({ id: u.uid })), await list<Expense>(`trips/${tripId}/expenses`)));
+    expect(net[karan.uid]).toBe(-290000 + 400);
+  });
+
+  it("a settle-up payment without an idempotency key is refused", async () => {
+    const r = await call(karan, "POST", `/api/trips/${tripId}/settlements`, { from: karan.uid, to: aman.uid, amountMinor: 100 });
+    expect(r.status).toBe(400);
   });
 
   it("the one-click demo creates a private Rajasthan trip", async () => {

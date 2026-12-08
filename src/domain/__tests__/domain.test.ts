@@ -4,7 +4,7 @@ import { SCENARIOS } from "../scenarios";
 import { computeShares, allocate, sumShares } from "../split";
 import { parseToMinor, minorToDecimalString } from "../money";
 import { fromLocalInput, toLocalInput, dayKey, tripDayNumber, resolveInputTime } from "../time";
-import { maxSettlement, settle } from "../settle";
+import { maxSettlement, settle, settlementKey } from "../settle";
 import { computeBalances, netMap } from "../balances";
 import { checkParticipants, defaultParticipants } from "../eligibility";
 
@@ -123,5 +123,23 @@ describe("settle-up payments can't be recorded twice", () => {
 
   it("someone who is owed money can't be recorded as paying", () => {
     expect(maxSettlement({ A: 500, B: -500 }, "A", "B")).toBe(0);
+  });
+});
+
+describe("settle-up idempotency key", () => {
+  const net = { A: 490000, R: -170000, K: -290000, N: -30000, Z: 0 };
+  it("is the same for everyone looking at the same suggestion (key order and zero balances don't matter)", () => {
+    const shuffled = { Z: 0, N: -30000, K: -290000, R: -170000, A: 490000 };
+    expect(settlementKey("K", "A", 200, shuffled)).toBe(settlementKey("K", "A", 200, net));
+  });
+  it("changes once balances change, so a genuine second payment gets a new key", () => {
+    const after = { ...net, A: net.A - 200, K: net.K + 200 };
+    expect(settlementKey("K", "A", 200, after)).not.toBe(settlementKey("K", "A", 200, net));
+  });
+  it("differs by payer, receiver and amount", () => {
+    const k = settlementKey("K", "A", 200, net);
+    expect(settlementKey("R", "A", 200, net)).not.toBe(k);
+    expect(settlementKey("K", "N", 200, net)).not.toBe(k);
+    expect(settlementKey("K", "A", 300, net)).not.toBe(k);
   });
 });
