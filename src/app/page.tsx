@@ -35,7 +35,7 @@ export default function Landing() {
   }
 
   return (
-    <main className="flex-1">
+    <main id="main" tabIndex={-1} className="outline-none flex-1">
       <section className="hero-bg relative overflow-hidden text-white">
         <div className="mx-auto max-w-6xl px-5 pb-20 pt-6">
           <div className="flex items-center justify-between">

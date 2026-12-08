@@ -20,12 +20,14 @@ const Ctx = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(firebaseConfigured);
-  const [nameTick, setNameTick] = useState(0);
+  // Firebase updates the User object in place, so the profile name is mirrored in state to re-render on change.
+  const [profileName, setProfileName] = useState<string | null>(null);
 
   useEffect(() => {
     if (!firebaseConfigured) return;
     return onAuthStateChanged(clientAuth(), (u) => {
       setUser(u);
+      setProfileName(u?.displayName ?? null);
       setLoading(false);
     });
   }, []);
@@ -38,14 +40,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const cred = await signInAnonymously(clientAuth());
     await updateProfile(cred.user, { displayName: name.trim() || "Guest" });
     await cred.user.getIdToken(true);
-    setNameTick((t) => t + 1);
+    setProfileName(cred.user.displayName);
   }, []);
 
   const setName = useCallback(async (name: string) => {
     const u = clientAuth().currentUser;
     if (!u) return;
     await updateProfile(u, { displayName: name.trim() });
-    setNameTick((t) => t + 1);
+    setProfileName(u.displayName);
   }, []);
 
   const signOut = useCallback(async () => {
@@ -57,14 +59,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       loading,
       configured: firebaseConfigured,
-      displayName: user?.displayName || (user?.isAnonymous ? "Guest" : user?.email?.split("@")[0]) || "",
+      displayName: profileName || (user?.isAnonymous ? "Guest" : user?.email?.split("@")[0]) || "",
       signInGoogle,
       signInGuest,
       setName,
       signOut,
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [user, loading, nameTick, signInGoogle, signInGuest, setName, signOut],
+    [user, loading, profileName, signInGoogle, signInGuest, setName, signOut],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

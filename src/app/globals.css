@@ -115,3 +115,29 @@ body {
   body { background: white; }
   .print-card { box-shadow: none !important; border: 1px solid #ddd !important; break-inside: avoid; }
 }
+
+/* Keyboard users: a "Skip to content" link appears on first Tab, jumping past the header. */
+.skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -4rem;
+  z-index: 2000;
+  border-radius: 0.75rem;
+  background: var(--color-brand-700, #2a2470);
+  padding: 0.5rem 0.9rem;
+  font-weight: 700;
+  color: #fff;
+}
+.skip-link:focus { top: 0.75rem; }
+
+/* Respect the system "reduce motion" setting: no sheet slide-ins, shimmer or smooth scrolling. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

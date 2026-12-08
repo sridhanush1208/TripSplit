@@ -1,7 +1,7 @@
 "use client";
 
 import { collection, doc, limit, onSnapshot, orderBy, query } from "firebase/firestore";
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { orderMembers } from "@/domain/eligibility";
 import { clientDb } from "@/lib/firebase/client";
 import type { ActivityDoc, ExpenseDoc, LegDoc, MemberDoc, StopDoc, TripDoc } from "@/lib/types";
@@ -30,10 +30,15 @@ function useCollection<T>(path: string[] | null, build?: (ref: ReturnType<typeof
   const [items, setItems] = useState<T[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const key = path?.join("/") ?? "";
+  // Callers pass an inline query builder; keep the latest in a ref so the listener re-subscribes only when the path changes.
+  const buildRef = useRef(build);
+  useEffect(() => {
+    buildRef.current = build;
+  }, [build]);
   useEffect(() => {
     if (!key) return;
     const ref = collection(clientDb(), key);
-    const q = build ? build(ref) : ref;
+    const q = buildRef.current ? buildRef.current(ref) : ref;
     return onSnapshot(
       q,
       (snap) => {
@@ -42,7 +47,6 @@ function useCollection<T>(path: string[] | null, build?: (ref: ReturnType<typeof
       },
       (e) => setError(e.code === "permission-denied" ? "denied" : "Connection problem while syncing"),
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return { items, error };
 }

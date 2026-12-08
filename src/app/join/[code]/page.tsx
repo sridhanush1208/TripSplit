@@ -51,7 +51,7 @@ function JoinInner() {
   const f = (s: string) => new Date(`${s}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 
   return (
-    <main className="mx-auto w-full max-w-md flex-1 px-4 py-10">
+    <main id="main" tabIndex={-1} className="outline-none mx-auto w-full max-w-md flex-1 px-4 py-10">
       <Card className="overflow-hidden">
         <div className="hero-bg p-6 text-white">
           <p className="text-xs font-semibold uppercase tracking-wider text-white/70">You&apos;re invited to</p>

@@ -119,7 +119,9 @@ function Inner({ children }: { children: ReactNode }) {
       fallback={(s) => (s.status === "loading" ? <Loading /> : <ErrorState message={s.status === "error" ? s.message : ""} onRetry={() => router.push("/trips")} />)}
     >
       <Header />
-      <div className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-5 md:pb-12">{children}</div>
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-5 outline-none md:pb-12">
+        {children}
+      </main>
     </TripProvider>
   );
 }

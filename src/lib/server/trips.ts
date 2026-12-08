@@ -234,6 +234,11 @@ export function expenseRef(db: Firestore, tripId: string, id: string): DocumentR
   return sub(db, tripId, "expenses").doc(id);
 }
 
+/** Record of a create request (its fingerprint and the expense it made). Kept even if the expense is deleted. */
+export function expenseRequestRef(db: Firestore, tripId: string, id: string): DocumentReference {
+  return sub(db, tripId, "expenseRequests").doc(id);
+}
+
 export function memberRef(db: Firestore, tripId: string, id: string): DocumentReference {
   return sub(db, tripId, "members").doc(id);
 }

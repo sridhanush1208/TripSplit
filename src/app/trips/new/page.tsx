@@ -52,7 +52,7 @@ function NewTripForm() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-xl flex-1 px-4 py-6 sm:py-10">
+    <main id="main" tabIndex={-1} className="outline-none mx-auto w-full max-w-xl flex-1 px-4 py-6 sm:py-10">
       <h1 className="text-2xl font-extrabold tracking-tight">Plan a new trip</h1>
       <p className="mt-1 text-sm text-muted">You&apos;ll be the Trip Admin. You can add stops in between later.</p>
       <Card className="mt-5 p-5">

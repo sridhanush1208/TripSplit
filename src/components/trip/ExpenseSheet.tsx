@@ -150,10 +150,11 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
     setBusy(true);
     try {
       if (mode.kind === "add") {
-        const res = await api<{ duplicate?: boolean }>(`/api/trips/${tripId}/expenses`, { body: { ...body, requestId } });
+        const res = await api<{ duplicate?: boolean; deleted?: boolean }>(`/api/trips/${tripId}/expenses`, { body: { ...body, requestId } });
         localStorage.setItem(`ts:lastPayer:${tripId}`, d.paidBy);
         localStorage.setItem(`ts:lastCat:${tripId}`, d.category);
-        if (res?.duplicate) toast.success(`${d.title.trim()} was already saved · nothing added twice`);
+        if (res?.deleted) toast.info(`${d.title.trim()} was saved earlier and has since been deleted · not added again`);
+        else if (res?.duplicate) toast.success(`${d.title.trim()} was already saved · nothing added twice`);
         else toast.success(`Added ${d.title.trim()} · ${formatMoney(amountMinor, currency)}`);
       } else {
         await api(`/api/trips/${tripId}/expenses/${mode.expense.id}`, { method: "PATCH", body: { ...body, baseVersion } });

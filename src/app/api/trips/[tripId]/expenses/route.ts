@@ -1,35 +1,44 @@
-import { createHash } from "node:crypto";
 import { adminDb } from "@/lib/firebase/admin";
 import { formatMoney } from "@/domain/money";
 import { createExpenseSchema } from "@/lib/schemas";
 import { HttpError, parse, route } from "@/lib/server/http";
-import { buildExpense, bumpLedger, expenseRef, loadTrip, logActivity, readMembers, requireOpen } from "@/lib/server/trips";
+import { expenseFingerprint, hashId } from "@/lib/server/idempotency";
+import { buildExpense, bumpLedger, expenseRef, expenseRequestRef, loadTrip, logActivity, readMembers, requireOpen } from "@/lib/server/trips";
 import type { ExpenseDoc } from "@/lib/types";
 
+/** Stored once per create request, separately from the (editable, deletable) expense it produced. */
+interface ExpenseRequestDoc {
+  fingerprint: string;
+  expenseId: string;
+  createdBy: string;
+  createdAt: number;
+}
+
 /**
- * Add an expense. Idempotent per draft: the form makes one `requestId` when it opens, and the expense id is
- * derived from (trip, user, requestId). If a save succeeds but the response is lost, retrying the same draft
- * returns the expense already saved instead of charging everyone twice.
+ * Add an expense. Retry-safe per draft: the form makes one `requestId` when it opens. The first save stores
+ * a request record (a fingerprint of the draft and the expense it created) in the same transaction as the
+ * expense. A repeat of that request then:
+ * - with the same draft, returns the original expense (or reports it was deleted) and never adds another;
+ * - with a different draft (amount, split, people, time…), is refused with 409.
+ * The record outlives the expense, so a late retry can't bring back a charge someone deleted.
  */
 export const POST = route(async ({ user, params, body }) => {
   const input = parse(createExpenseSchema, body);
   const db = adminDb();
-  const id = `exp_${createHash("sha256").update(`${params.tripId}|${user.uid}|${input.requestId}`).digest("hex").slice(0, 32)}`;
+  const fingerprint = expenseFingerprint(input);
+  const id = hashId("exp", params.tripId, user.uid, input.requestId);
   const ref = expenseRef(db, params.tripId, id);
+  const requestRef = expenseRequestRef(db, params.tripId, hashId("req", params.tripId, user.uid, input.requestId));
   return db.runTransaction(async (tx) => {
     const ctx = await loadTrip(tx, db, params.tripId, user);
-    const existing = await tx.get(ref);
-    if (existing.exists) {
-      const e = existing.data() as ExpenseDoc;
-      const same =
-        e.title === input.title &&
-        e.amountMinor === input.amountMinor &&
-        e.paidBy === input.paidBy &&
-        e.occurredAt === input.occurredAt &&
-        e.splitType === input.splitType &&
-        [...e.participants].sort().join() === [...input.participants].sort().join();
-      if (!same) throw new HttpError(409, "This expense was already saved (your connection may have dropped). Open it from the list to change it.", { latest: { ...e, id } });
-      return { expenseId: id, duplicate: true };
+    const prior = await tx.get(requestRef);
+    if (prior.exists) {
+      const record = prior.data() as ExpenseRequestDoc;
+      if (record.fingerprint !== fingerprint) {
+        throw new HttpError(409, "This expense was already saved with different details (your connection may have dropped). Open it from the list to change it.");
+      }
+      const saved = await tx.get(expenseRef(db, params.tripId, record.expenseId));
+      return { expenseId: record.expenseId, duplicate: true, deleted: !saved.exists };
     }
     requireOpen(ctx);
     const members = await readMembers(tx, db, params.tripId);
@@ -56,9 +65,10 @@ export const POST = route(async ({ user, params, body }) => {
       version: 1,
     };
     tx.create(ref, doc);
+    tx.create(requestRef, { fingerprint, expenseId: id, createdBy: user.uid, createdAt: now } satisfies ExpenseRequestDoc);
     bumpLedger(tx, db, params.tripId);
     const payer = members.find((m) => m.id === input.paidBy)?.displayName ?? "Someone";
     logActivity(tx, db, params.tripId, ctx.me.displayName, `added “${input.title}” ${formatMoney(input.amountMinor, ctx.trip.baseCurrency)} paid by ${payer}`);
-    return { expenseId: id, duplicate: false };
+    return { expenseId: id, duplicate: false, deleted: false };
   });
 });

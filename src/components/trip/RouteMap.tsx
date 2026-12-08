@@ -8,15 +8,16 @@ import { MODE_META } from "@/components/icons";
 import { legId } from "@/domain/route";
 import type { LegDoc, StopDoc } from "@/lib/types";
 
+/** Re-fits the map only when the stop coordinates change (not on every live update of other fields). */
 function FitBounds({ points }: { points: [number, number][] }) {
   const map = useMap();
-  const key = points.map((p) => p.join(",")).join("|");
+  const pointsKey = points.map((p) => p.join(",")).join("|");
   useEffect(() => {
-    if (points.length === 0) return;
-    if (points.length === 1) map.setView(points[0], 9);
-    else map.fitBounds(L.latLngBounds(points), { padding: [36, 36] });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, map]);
+    const pts = pointsKey ? pointsKey.split("|").map((p) => p.split(",").map(Number) as [number, number]) : [];
+    if (pts.length === 0) return;
+    if (pts.length === 1) map.setView(pts[0], 9);
+    else map.fitBounds(L.latLngBounds(pts), { padding: [36, 36] });
+  }, [pointsKey, map]);
   return null;
 }
 

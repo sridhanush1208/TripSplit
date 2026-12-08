@@ -6,7 +6,7 @@ import { parseToMinor, minorToDecimalString } from "../money";
 import { fromLocalInput, toLocalInput, dayKey, tripDayNumber, resolveInputTime } from "../time";
 import { maxSettlement, settle, settlementKey } from "../settle";
 import { computeBalances, netMap } from "../balances";
-import { checkParticipants, defaultParticipants } from "../eligibility";
+import { checkParticipants, defaultParticipants, isEligible } from "../eligibility";
 import { settlementSchema } from "../../lib/schemas";
 import { csvCell } from "../../lib/csv";
 
@@ -106,6 +106,39 @@ describe("same-minute join (regression)", () => {
 
   it("a time the user actually changes is used as typed", () => {
     expect(resolveInputTime("2026-12-04T19:00", tz, field)).toBe(fromLocalInput("2026-12-04T19:00", tz));
+  });
+});
+
+describe("join and leave boundaries (join inclusive, leave exclusive)", () => {
+  // Neha joins at 13:00:20 and leaves at 13:00:45 on the same minute.
+  const tz = "Asia/Kolkata";
+  const joinedAt = fromLocalInput("2026-12-04T13:00", tz) + 20_000;
+  const leftAt = joinedAt + 25_000;
+  const neha = { joinedAt, leftAt };
+  const members: Member[] = [
+    { id: "A", displayName: "Aman", role: "admin", joinedAt: 0, leftAt: null },
+    { id: "N", displayName: "Neha", role: "member", ...neha },
+  ];
+
+  it.each([
+    ["1 ms before joining", joinedAt - 1, false],
+    ["exactly at the join time", joinedAt, true],
+    ["1 ms after joining", joinedAt + 1, true],
+    ["1 ms before leaving", leftAt - 1, true],
+    ["exactly at the leave time", leftAt, false],
+    ["1 ms after leaving", leftAt + 1, false],
+  ])("an expense %s: included = %s", (_label, at, included) => {
+    expect(isEligible(neha, at)).toBe(included);
+    expect(defaultParticipants(members, at).includes("N")).toBe(included);
+    // A Member can save her in it exactly when she was on the trip; otherwise only an Admin can.
+    expect(checkParticipants({ members, participants: ["A", "N"], occurredAt: at, actorIsAdmin: false }).ok).toBe(included);
+  });
+
+  it("rounding the leave time to the minute would wrongly drop an expense from just before she left", () => {
+    const spentAt = leftAt - 5_000; // 13:00:40, while she was still there
+    expect(isEligible(neha, spentAt)).toBe(true);
+    const roundedLeave = fromLocalInput(toLocalInput(leftAt, tz), tz); // 13:00:00
+    expect(isEligible({ joinedAt, leftAt: roundedLeave }, spentAt)).toBe(false);
   });
 });
 

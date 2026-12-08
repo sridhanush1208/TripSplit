@@ -417,6 +417,26 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     expect(changed.status).toBe(409);
     // No draft id at all: refused.
     expect((await call(aman, "POST", `/api/trips/${tripId}/expenses`, { ...draft, requestId: undefined })).status).toBe(400);
+    // Deleted later, then a delayed retry of the same draft arrives: reported, not re-added.
+    expect((await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${first.json.expenseId}?baseVersion=1`)).status).toBe(200);
+    const late = await call(aman, "POST", `/api/trips/${tripId}/expenses`, draft);
+    expect(late.status).toBe(200);
+    expect(late.json).toMatchObject({ expenseId: first.json.expenseId, duplicate: true, deleted: true });
+    expect((await list<Expense>(`trips/${tripId}/expenses`)).some((e) => e.title === "Water bottles")).toBe(false);
+  });
+
+  it("a retried draft whose split changed is refused, not reported as saved", async () => {
+    const draft = { title: "Museum tickets", amountMinor: 10000, category: "activities", occurredAt: at("2026-12-06T12:00"), paidBy: aman.uid, splitType: "exact", participants: [aman.uid, karan.uid], exactMinor: { [aman.uid]: 6000, [karan.uid]: 4000 }, requestId: crypto.randomUUID() };
+    const first = await call(aman, "POST", `/api/trips/${tripId}/expenses`, draft);
+    expect(first.status).toBe(200);
+    // Same request id, same total and people, but ₹40 / ₹60 instead of ₹60 / ₹40.
+    const swapped = await call(aman, "POST", `/api/trips/${tripId}/expenses`, { ...draft, exactMinor: { [aman.uid]: 4000, [karan.uid]: 6000 } });
+    expect(swapped.status).toBe(409);
+    const saved = (await list<Expense>(`trips/${tripId}/expenses`)).find((e) => e.id === first.json.expenseId);
+    expect(saved?.sharesMinor).toEqual({ [aman.uid]: 6000, [karan.uid]: 4000 });
+    // The identical draft still returns the original record.
+    const again = await call(aman, "POST", `/api/trips/${tripId}/expenses`, draft);
+    expect(again.json).toMatchObject({ expenseId: first.json.expenseId, duplicate: true, deleted: false });
     expect((await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${first.json.expenseId}?baseVersion=1`)).status).toBe(200);
   });
 

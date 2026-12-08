@@ -1,5 +1,7 @@
 # TripSplit
 
+[![CI](https://github.com/sridhanush1208/TripSplit/actions/workflows/ci.yml/badge.svg)](https://github.com/sridhanush1208/TripSplit/actions/workflows/ci.yml)
+
 **Plan the route. Split the bill. Settle in seconds.**
 
 TripSplit is a collaborative group-trip planner. A group plans a multi-stop route with a travel mode for every leg, invites friends who may join late or leave early, tracks shared expenses as the trip happens, and ends with a fair, automatic analysis and the **fewest payments** to settle up (provably minimal for up to 16 people with a non-zero balance; a clearly labelled simplified plan beyond that).
@@ -9,8 +11,44 @@ Built solo for the **GDG IIT Patna × Hack2Skill** hackathon (7–8 Dec 2026).
 - **Live app:** https://gotripsplit.vercel.app (one click: **Try the Rajasthan demo**)
 - **One-click demo:** open the live app and press **Try the Rajasthan demo**. It creates your own private copy of the brief's sample trip (Aman, Riya, Karan; Neha joins on Day 4), so evaluators never overwrite each other.
 - **Proof page:** `/lab` (Edge-Case Lab) runs every Section 5 scenario live in the browser.
+- **Evidence:** 60 unit tests · 27 end-to-end API checks passing against the live deployment · 12/12 public checks on [`/lab`](https://gotripsplit.vercel.app/lab) · CI runs lint, type check, tests and build on every push.
 
 ![Route planner](docs/screenshots/route.jpg)
+
+---
+
+## Chosen vertical
+**TripSplit**: a collaborative group-trip planner with multi-stop routes and smart expense settlement.
+
+**Persona.** The group-trip organiser: one person coordinating friends who join late, leave early or skip parts of a multi-stop trip, who today plans in a chat group, tracks costs in a notes app and spends hours after the trip working out who owes whom.
+
+## Approach and how it works
+The app makes its decisions from the trip's own context, with deterministic, tested code (no AI in any money path):
+
+1. **Who shares a cost** is decided per expense from *when* it happened and *who was on the trip then*: a member is included by default when `joinedAt ≤ occurredAt < leftAt` (join inclusive, leave exclusive). People outside that window are greyed out; only a Trip Admin can include them, and the server enforces it.
+2. **How it is split**: equal, exact, shares or percent, in integer paise with largest-remainder rounding, so shares always add up to the total exactly.
+3. **Balances** are paid minus consumed per person, updated live for everyone.
+4. **Settlement** turns balances into the fewest payments: an exact search finds the provable minimum for up to 16 people with a balance; beyond that a fast simplified plan is used and labelled as such.
+5. **Collaboration is safe under concurrency**: every edit and delete carries the version it started from, route changes are single transactions, and saving an expense or a payment twice (retries, double taps, two people at once) records it once.
+6. **Smart assistant (optional)**: Gemini suggests places and food for each stop from its location, the month and the planned stay. Suggestions only; it never touches money.
+
+## Assumptions
+- **One currency per trip** (chosen at creation). Amounts are stored as integer minor units (paise); no floating-point money.
+- **One time zone per trip** (the trip's); all times are stored in UTC and shown in that zone. Join, leave and expense times are exact to the second.
+- **Exact minimum settlement for up to 16 people with a non-zero balance**; larger groups get a simplified plan (at most n − 1 payments), clearly labelled.
+- A person's share of a saved expense is **history**: later membership changes never silently rewrite it; the Admin is shown which expenses to review.
+- **Trip Admins** (the creator, and anyone they promote) can include people outside their dates, change join/leave times, and close or reopen the trip. Settle-up payments are still accepted on a closed trip.
+- Friends without the app can be added as **placeholders** and still share costs.
+- Everything runs on **free tiers** (Firebase Spark, Vercel Hobby, Gemini free tier, OpenStreetMap services); the core app works if Gemini or map services are unavailable.
+
+## Code map (for reviewers)
+| Where | What |
+|---|---|
+| [`src/domain/`](src/domain) | Pure, deterministic money and route logic (split, eligibility, balances, settlement, analytics, time). No Firebase imports. |
+| [`src/app/api/`](src/app/api) | Route handlers: every write is authenticated, membership/role-checked, Zod-validated ([`schemas.ts`](src/lib/schemas.ts)) and committed in a Firestore transaction ([`trips.ts`](src/lib/server/trips.ts), [`http.ts`](src/lib/server/http.ts), [`idempotency.ts`](src/lib/server/idempotency.ts)). |
+| [`src/components/`](src/components), [`src/app/`](src/app) | UI: real-time listeners, forms, route planner, summary. |
+| [`src/domain/__tests__/`](src/domain/__tests__), [`src/lib/server/__tests__/`](src/lib/server/__tests__) | Unit tests, including the Rajasthan release test and every Section 5 scenario. |
+| [`e2e/`](e2e) | End-to-end API suite (five separate users) for the emulators or the live deployment. |
 
 ---
 
@@ -114,6 +152,21 @@ Known-answer check: debtors owe ₹8, ₹7, ₹3 and creditors are owed ₹10, �
 
 ### Security
 - The browser can **only read** trips it belongs to ([`firestore.rules`](firestore.rules)). **All writes go through the Next.js API**, which verifies the Firebase ID token, checks membership and role, validates input with Zod, runs the domain logic and commits in a transaction.
+- Secrets stay on the server (Firebase Admin key, Gemini key); `.env.local` and the service account are git-ignored and `.env.example` lists the names only. The Gemini key is sent in a header, never in a URL.
+- Security headers on every response ([`next.config.ts`](next.config.ts)): no framing (clickjacking), `nosniff`, a strict referrer policy so trip links don't leak, unused browser features disabled; HSTS from Vercel.
+- CSV export is spreadsheet-safe (formula-like text is neutralised). AI usage is capped per user per day and cached.
+- Writes are retry-safe: a new expense's request is fingerprinted and remembered separately from the expense, so a retry with the same draft returns the original, a changed draft under the same request is refused, and a late retry can't bring back an expense someone deleted.
+
+### Efficiency
+- Money logic is pure and runs in milliseconds; the exact settlement search is bounded (16 non-zero balances) with a linear-time fallback.
+- Live Firestore listeners scoped to one trip instead of polling; one document per stop, leg and expense, so edits touch only what changed.
+- The map loads only on the route page (lazy, client-only) and charts only on the summary page; map re-fits only when coordinates change.
+- AI answers are cached in Firestore (repeat questions cost nothing) with a fast fallback model if the primary is slow.
+
+### Accessibility
+- Semantic landmarks with a **Skip to content** link; every dialog is named by its heading, traps focus, closes on Escape and returns focus to its opener.
+- Icon buttons have labels (e.g. "Remove Jaipur", "Drag to reorder Jaipur"); route reordering also works with the keyboard (Space, arrow keys, Space).
+- Respects the system **reduce motion** setting; mobile-first layout that also works on desktop.
 
 ---
 
@@ -242,9 +295,9 @@ See [`.env.example`](.env.example). No secrets are committed.
 ## Testing
 
 ```bash
-npm test            # 38 unit tests: every Section 5 scenario, the Rajasthan release test, same-minute join and duplicate-payment regressions, the Gemini client
-npm run test:e2e    # 26 end-to-end API checks against the running app + emulators
-E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 26 checks against the live deployment
+npm test            # 60 unit tests: every Section 5 scenario, the Rajasthan release test, join/leave boundaries to the millisecond, the retry contract, duplicate-payment regressions, the Gemini client
+npm run test:e2e    # 27 end-to-end API checks against the running app + emulators
+E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 27 checks against the live deployment
 npm run lint
 npm run typecheck
 ```
@@ -259,9 +312,9 @@ npm run typecheck
 | Neha | Charged only ₹300 for the scooter, nothing for the hotel or Day 2 dinner |
 | Route after Day 3 | Delhi → Jaipur → Ajmer → Pushkar → Udaipur, legs train / cab / cab / bus |
 
-The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments; the same payment saved twice at once, or retried, is recorded only once (a small partial payment included); a payment without an idempotency key is refused; a delete from a stale screen is refused with the latest version; a reorder by neighbour lands in the right place and a missing neighbour is refused; a join time moved past the existing leave time is refused; retrying the same new-expense draft (even twice at once) adds it once, and the same draft with different contents is refused.
+The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments; the same payment saved twice at once, or retried, is recorded only once (a small partial payment included); a payment without an idempotency key is refused; a delete from a stale screen is refused with the latest version; a reorder by neighbour lands in the right place and a missing neighbour is refused; a join time moved past the existing leave time is refused; retrying the same new-expense draft (even twice at once) adds it once; the same request with different contents (a changed amount or a swapped ₹60/₹40 split) is refused and the saved shares stay unchanged; a late retry after the expense was deleted is reported, not re-added.
 
-All 26 checks pass against the live deployment (real Firebase, five separate users), including two simultaneous *Mark as paid* saves of the same payment, a ₹2 partial payment sent four times with one key (recorded once), a save from a view made stale by another payment (refused), a fresh revision paired with old balances (refused), a retry after balances moved on (returns the original), and a second identical ₹2 payment after an expense put the balances back where they were (recorded as a new payment).
+All 27 checks pass against the live deployment (real Firebase, five separate users), including two simultaneous *Mark as paid* saves of the same payment, a ₹2 partial payment sent four times with one key (recorded once), a save from a view made stale by another payment (refused), a fresh revision paired with old balances (refused), a retry after balances moved on (returns the original), and a second identical ₹2 payment after an expense put the balances back where they were (recorded as a new payment).
 
 **Two-session manual test** (live URL): open the same trip in two browsers (e.g. one normal, one private window as a guest who joined by code). Insert a stop and change a travel mode in one: the other updates instantly. Edit the same expense in both and save both: the second shows the conflict panel with your draft preserved.
 

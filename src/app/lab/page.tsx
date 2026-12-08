@@ -34,7 +34,7 @@ export default function LabPage() {
   return (
     <>
       <AppHeader />
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8">
+      <main id="main" tabIndex={-1} className="outline-none mx-auto w-full max-w-4xl flex-1 px-4 py-8">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="flex items-center gap-1.5 text-sm font-bold text-accent-600">

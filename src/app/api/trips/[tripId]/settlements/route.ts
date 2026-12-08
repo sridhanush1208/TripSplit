@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
 import { adminDb } from "@/lib/firebase/admin";
 import { computeBalances, netMap } from "@/domain/balances";
 import { formatMoney } from "@/domain/money";
 import { maxSettlement, settlementKey } from "@/domain/settle";
 import { settlementSchema } from "@/lib/schemas";
 import { HttpError, parse, route } from "@/lib/server/http";
+import { hashId } from "@/lib/server/idempotency";
 import { bumpLedger, expenseRef, loadTrip, logActivity, readExpenses, readMembers } from "@/lib/server/trips";
 import type { ExpenseDoc } from "@/lib/types";
 
@@ -25,7 +25,7 @@ export const POST = route(async ({ user, params, body }) => {
   const input = parse(settlementSchema, body);
   if (input.from === input.to) throw new HttpError(400, "Pick two different people");
   const db = adminDb();
-  const id = `pay_${createHash("sha256").update(`${params.tripId}|${input.idempotencyKey}`).digest("hex").slice(0, 32)}`;
+  const id = hashId("pay", params.tripId, input.idempotencyKey);
   const duplicate = await db.runTransaction(async (tx) => {
     const ctx = await loadTrip(tx, db, params.tripId, user);
     const existing = await tx.get(expenseRef(db, params.tripId, id));
