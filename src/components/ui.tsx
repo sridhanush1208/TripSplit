@@ -1,7 +1,7 @@
 "use client";
 
 import { LoaderCircle, X } from "lucide-react";
-import { forwardRef, useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { forwardRef, useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
 
 type Variant = "primary" | "accent" | "secondary" | "ghost" | "danger" | "outline";
@@ -160,25 +160,94 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
 }
 
 /** Bottom sheet on phones, centered dialog on larger screens. */
+// The last control used outside any dialog: a form inside a sheet may focus its first field before the
+// sheet's effect runs, so the opener can't be read from document.activeElement at that point.
+let lastOutside: HTMLElement | null = null;
+if (typeof document !== "undefined") {
+  const track = (e: Event) => {
+    const t = e.target instanceof Element ? (e.target.closest("button, a[href], input, select, textarea, [tabindex]") as HTMLElement | null) : null;
+    if (t && !t.closest('[role="dialog"]')) lastOutside = t;
+  };
+  document.addEventListener("focusin", track, true);
+  document.addEventListener("pointerdown", track, true);
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Modal bottom sheet (centred dialog on wider screens). Named by its heading, keeps keyboard focus inside
+ * while open (Tab / Shift+Tab wrap around), closes on Escape, and returns focus to whatever opened it.
+ */
 export function Sheet({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const titleId = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  // Callers pass inline handlers; keep the latest in a ref so focus setup runs once per opening, not per render.
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const box = panel.current;
+    const active = document.activeElement;
+    const opener = active instanceof HTMLElement && active !== document.body && !box?.contains(active) ? active : lastOutside;
+    if (box && !box.contains(document.activeElement)) box.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return closeRef.current();
+      if (e.key !== "Tab" || !box) return;
+      const items = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (!items.length) {
+        e.preventDefault();
+        box.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!box.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && (active === first || active === box)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    // Focus that escapes by other means (a click on the page behind, screen-reader moves) is pulled back.
+    const onFocusIn = (e: FocusEvent) => {
+      if (box && e.target instanceof Node && !box.contains(e.target) && !(e.target as Element).closest?.("[data-sonner-toaster]")) box.focus({ preventScroll: true });
+    };
     document.addEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocusIn);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKey);
+      document.removeEventListener("focusin", onFocusIn);
       document.body.style.overflow = prev;
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
-  }, [open, onClose]);
+  }, [open]);
+
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[1000] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true">
-      <div className="animate-fade absolute inset-0 bg-brand-900/45 backdrop-blur-[2px]" onClick={onClose} />
-      <div className={cn("animate-sheet relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-white shadow-[var(--shadow-pop)] sm:rounded-3xl", wide ? "sm:max-w-2xl" : "sm:max-w-lg")}>
+    <div className="fixed inset-0 z-[1000] flex items-end justify-center sm:items-center">
+      <div className="animate-fade absolute inset-0 bg-brand-900/45 backdrop-blur-[2px]" onClick={onClose} aria-hidden="true" />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={cn("animate-sheet relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-white shadow-[var(--shadow-pop)] outline-none sm:rounded-3xl", wide ? "sm:max-w-2xl" : "sm:max-w-lg")}
+      >
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
-          <h3 className="text-lg font-bold tracking-tight">{title}</h3>
+          <h3 id={titleId} className="text-lg font-bold tracking-tight">
+            {title}
+          </h3>
           <button onClick={onClose} className="grid h-9 w-9 place-items-center rounded-full hover:bg-canvas" aria-label="Close">
             <X className="h-5 w-5" />
           </button>

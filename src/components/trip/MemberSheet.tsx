@@ -21,13 +21,15 @@ function MemberForm({ member, onClose }: { member: MemberDoc; onClose: () => voi
   const [name, setName] = useState(member.displayName);
   const [joined, setJoined] = useState(toLocalInput(member.joinedAt, tz));
   const [left, setLeft] = useState(member.leftAt ? toLocalInput(member.leftAt, tz) : "");
+  // The exact leave time behind the "Left" field (saved value, or the instant "Mark as left now" was pressed).
+  const [leftOrigin, setLeftOrigin] = useState(() => (member.leftAt != null ? { value: toLocalInput(member.leftAt, tz), ms: member.leftAt } : null));
   const [role, setRole] = useState<"admin" | "member">(member.role);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Untouched fields keep the exact saved time (seconds included) instead of rounding to the minute.
   const joinedAt = joined ? resolveInputTime(joined, tz, { value: toLocalInput(member.joinedAt, tz), ms: member.joinedAt }) : member.joinedAt;
-  const leftAt = left ? (member.leftAt != null ? resolveInputTime(left, tz, { value: toLocalInput(member.leftAt, tz), ms: member.leftAt }) : fromLocalInput(left, tz)) : null;
+  const leftAt = left ? (leftOrigin ? resolveInputTime(left, tz, leftOrigin) : fromLocalInput(left, tz)) : null;
 
   // Saved expenses that include this person outside their (new) membership window.
   const affected = useMemo(
@@ -96,7 +98,13 @@ function MemberForm({ member, onClose }: { member: MemberDoc; onClose: () => voi
               </Field>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" onClick={() => setLeft(toLocalInput(Date.now(), tz))} disabled={trip.status === "closed"}>
+              <Button size="sm" variant="secondary" onClick={() => {
+                  // Keep the exact instant (seconds included) until the Admin edits the field by hand.
+                  const now = Date.now();
+                  const value = toLocalInput(now, tz);
+                  setLeft(value);
+                  setLeftOrigin({ value, ms: now });
+                }} disabled={trip.status === "closed"}>
                 Mark as left now
               </Button>
               {left && (

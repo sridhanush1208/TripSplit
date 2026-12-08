@@ -65,6 +65,8 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
     stopId: e.stopId ?? "",
   });
 
+  // One id per draft: retrying a save whose response was lost returns the saved expense instead of adding it twice.
+  const [requestId] = useState(() => crypto.randomUUID());
   // The exact time the form started from (seconds included). Kept while the "When" field is untouched.
   const [origin, setOrigin] = useState(() => {
     const ms = mode.kind === "edit" ? mode.expense.occurredAt : Date.now();
@@ -148,17 +150,18 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
     setBusy(true);
     try {
       if (mode.kind === "add") {
-        await api(`/api/trips/${tripId}/expenses`, { body });
+        const res = await api<{ duplicate?: boolean }>(`/api/trips/${tripId}/expenses`, { body: { ...body, requestId } });
         localStorage.setItem(`ts:lastPayer:${tripId}`, d.paidBy);
         localStorage.setItem(`ts:lastCat:${tripId}`, d.category);
-        toast.success(`Added ${d.title.trim()} · ${formatMoney(amountMinor, currency)}`);
+        if (res?.duplicate) toast.success(`${d.title.trim()} was already saved · nothing added twice`);
+        else toast.success(`Added ${d.title.trim()} · ${formatMoney(amountMinor, currency)}`);
       } else {
         await api(`/api/trips/${tripId}/expenses/${mode.expense.id}`, { method: "PATCH", body: { ...body, baseVersion } });
         toast.success("Expense updated");
       }
       onClose();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && (e.data as { latest?: ExpenseDoc })?.latest) setConflict((e.data as { latest: ExpenseDoc }).latest);
+      if (mode.kind === "edit" && e instanceof ApiError && e.status === 409 && (e.data as { latest?: ExpenseDoc })?.latest) setConflict((e.data as { latest: ExpenseDoc }).latest);
       else setError(errorMessage(e));
     } finally {
       setBusy(false);

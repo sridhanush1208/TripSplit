@@ -90,6 +90,9 @@ export const expenseSchema = z.object({
   stopId: z.string().nullable().optional(),
 });
 
+/** A new expense carries a request id made once per draft, so a retried save can't add it twice. */
+export const createExpenseSchema = expenseSchema.extend({ requestId: z.string().min(8, "Missing request id").max(100) });
+
 export const updateExpenseSchema = expenseSchema.extend({ baseVersion: z.number().int() });
 
 export const settlementSchema = z.object({

@@ -42,6 +42,8 @@ async function signUp(name: string): Promise<User> {
 }
 
 async function call(u: User | null, method: string, path: string, body?: unknown) {
+  // New expenses carry a per-draft request id, like the app's form. Tests that need a specific one pass it.
+  if (method === "POST" && /\/expenses$/.test(path) && body && typeof body === "object" && !("requestId" in body)) body = { ...body, requestId: crypto.randomUUID() };
   const r = await fetch(BASE + path, {
     method,
     headers: { "content-type": "application/json", ...(u ? { authorization: `Bearer ${u.token}` } : {}) },
@@ -395,6 +397,27 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     expect(secondPay.json.duplicate).toBeFalsy();
     expect(secondPay.json.id).not.toBe(firstPay.json.id);
     expect((await netNow())[karan.uid]).toBe(before + 200);
+  });
+
+  it("retrying the same new-expense draft adds it once", async () => {
+    const draft = { title: "Water bottles", amountMinor: 300, category: "food", occurredAt: at("2026-12-06T11:00"), paidBy: aman.uid, splitType: "equal", participants: [aman.uid, karan.uid], requestId: crypto.randomUUID() };
+    const first = await call(aman, "POST", `/api/trips/${tripId}/expenses`, draft);
+    expect(first.status).toBe(200);
+    expect(first.json.duplicate).toBe(false);
+    // The response was "lost" and the form retries the same draft (twice, at once).
+    const [r1, r2] = await Promise.all([call(aman, "POST", `/api/trips/${tripId}/expenses`, draft), call(aman, "POST", `/api/trips/${tripId}/expenses`, draft)]);
+    for (const r of [r1, r2]) {
+      expect(r.status).toBe(200);
+      expect(r.json.expenseId).toBe(first.json.expenseId);
+      expect(r.json.duplicate).toBe(true);
+    }
+    expect((await list<Expense>(`trips/${tripId}/expenses`)).filter((e) => e.title === "Water bottles")).toHaveLength(1);
+    // Same draft id but different contents: refused, nothing changes.
+    const changed = await call(aman, "POST", `/api/trips/${tripId}/expenses`, { ...draft, amountMinor: 900 });
+    expect(changed.status).toBe(409);
+    // No draft id at all: refused.
+    expect((await call(aman, "POST", `/api/trips/${tripId}/expenses`, { ...draft, requestId: undefined })).status).toBe(400);
+    expect((await call(aman, "DELETE", `/api/trips/${tripId}/expenses/${first.json.expenseId}?baseVersion=1`)).status).toBe(200);
   });
 
   it("a delete from a stale screen can't wipe out a newer edit", async () => {
