@@ -3,6 +3,7 @@ import { updateTripSchema } from "@/lib/schemas";
 import { HttpError, parse, route } from "@/lib/server/http";
 import { loadTrip, logActivity, requireAdmin, tripRef } from "@/lib/server/trips";
 
+/** Admin-only trip settings: name, dates, budget, status (close / reopen). Currency is locked once expenses exist. */
 export const PATCH = route(async ({ user, params, body }) => {
   const input = parse(updateTripSchema, body);
   const db = adminDb();

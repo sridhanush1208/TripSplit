@@ -2,6 +2,7 @@ import { updateStopSchema } from "@/lib/schemas";
 import { HttpError, parse, requireBaseVersion, route } from "@/lib/server/http";
 import { routeTransaction, stopRef } from "@/lib/server/trips";
 
+/** Edit a stop (name, place, arrival/departure, notes). Versioned: a conflicting edit gets 409 with the latest saved stop. */
 export const PATCH = route(async ({ user, params, body }) => {
   const input = parse(updateStopSchema, body);
   return routeTransaction(params.tripId, user, async ({ tx, db, stops }) => {
@@ -25,6 +26,10 @@ export const PATCH = route(async ({ user, params, body }) => {
   });
 });
 
+/**
+ * Remove a stop. `?baseVersion=N` must match the saved version. The stop order and the legs around it are
+ * rebuilt in the same transaction (the neighbours get a new leg), so the route is never half-updated.
+ */
 export const DELETE = route(async ({ req, user, params }) => {
   const baseVersion = requireBaseVersion(req);
   return routeTransaction(params.tripId, user, async ({ tx, db, stops }) => {

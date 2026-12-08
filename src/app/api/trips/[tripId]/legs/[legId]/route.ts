@@ -6,6 +6,7 @@ import type { LegDoc, StopDoc } from "@/lib/types";
 
 const MODE_LABEL: Record<string, string> = { car: "car/cab", bus: "bus", train: "train", flight: "flight", bike: "bike", walk: "walking", ferry: "ferry", other: "other" };
 
+/** Change one leg's travel mode or notes. Versioned (409 with the latest on a conflicting edit); only that leg is touched. */
 export const PATCH = route(async ({ user, params, body }) => {
   const input = parse(updateLegSchema, body);
   const db = adminDb();

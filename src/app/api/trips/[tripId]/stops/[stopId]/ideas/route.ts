@@ -17,6 +17,11 @@ const DAILY_LIMIT = 40; // fresh AI generations per user per day; cached answers
  * Answers are cached in Firestore (aiCache) so repeat views cost no AI quota.
  * Suggestions only: nothing here touches expenses, balances or settlement.
  */
+/**
+ * Gemini "places & food ideas" for one stop, from its location, month and planned stay. Members only.
+ * Answers are cached in Firestore (repeat requests are free) and fresh generations are capped per user per
+ * day. Suggestions only: nothing here touches money or the route.
+ */
 export const POST = route(async ({ user, params, body }): Promise<IdeasResponse> => {
   const db = adminDb();
   const tripSnap = await tripRef(db, params.tripId).get();

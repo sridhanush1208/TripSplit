@@ -6,6 +6,11 @@ import { buildExpense, bumpLedger, expenseRef, loadTrip, logActivity, readMember
 import type { ExpenseDoc } from "@/lib/types";
 import { FieldValue } from "firebase-admin/firestore";
 
+/**
+ * Edit an expense. Optimistic concurrency: the client sends the version it started from; if someone saved
+ * in between, 409 with the latest version so the form can show both. Shares are recomputed and saved,
+ * and the ledger revision advances in the same transaction. Settle-up payments can't be edited.
+ */
 export const PATCH = route(async ({ user, params, body }) => {
   const input = parse(updateExpenseSchema, body);
   const db = adminDb();
@@ -46,6 +51,10 @@ export const PATCH = route(async ({ user, params, body }) => {
   });
 });
 
+/**
+ * Delete an expense or undo a settle-up payment. `?baseVersion=N` must match the saved version, so a
+ * stale screen can't delete newer edits. Allowed for whoever added or paid it, or an Admin.
+ */
 export const DELETE = route(async ({ req, user, params }) => {
   const baseVersion = requireBaseVersion(req);
   const db = adminDb();

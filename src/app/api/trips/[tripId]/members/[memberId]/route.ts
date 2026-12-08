@@ -5,6 +5,11 @@ import { HttpError, parse, route } from "@/lib/server/http";
 import { loadTrip, logActivity, memberRef, tripRef } from "@/lib/server/trips";
 import type { MemberDoc } from "@/lib/types";
 
+/**
+ * Update a member. Anyone may rename themselves; only an Admin can change roles or join/leave times.
+ * Join and leave are validated as a pair on their final values. Saved expense shares are never rewritten;
+ * the client lists affected expenses for the Admin to review. A trip always keeps at least one Admin.
+ */
 export const PATCH = route(async ({ user, params, body }) => {
   const input = parse(updateMemberSchema, body);
   const db = adminDb();

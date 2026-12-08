@@ -63,3 +63,18 @@ export function estimateLeg(mode: TravelMode, km: number): { km: number; minutes
   const overhead = mode === "flight" ? 120 : 0; // airport time
   return { km: Math.round(dist), minutes: Math.round((dist / MODE_SPEED_KMH[mode]) * 60 + overhead) };
 }
+
+/**
+ * Estimated door-to-door distance of a route: the sum of each leg's estimate for its travel mode
+ * (car when unknown). Legs with a stop that has no map pin are skipped.
+ */
+export function routeDistanceKm(stops: { id: string; lat?: number | null; lng?: number | null }[], modeOf: (fromId: string, toId: string) => TravelMode | undefined): number {
+  let km = 0;
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i];
+    const b = stops[i + 1];
+    if (a.lat == null || a.lng == null || b.lat == null || b.lng == null) continue;
+    km += estimateLeg(modeOf(a.id, b.id) ?? DEFAULT_MODE, haversineKm({ lat: a.lat, lng: a.lng }, { lat: b.lat, lng: b.lng })).km;
+  }
+  return km;
+}

@@ -12,6 +12,7 @@ async function findTrip(code: string) {
   return codeSnap.data()!.tripId as string;
 }
 
+/** Preview the trip behind an invite code (name, route, dates, members) before joining. Any signed-in user. */
 export const GET = route(async ({ user, params }) => {
   const db = adminDb();
   const tripId = await findTrip(params.code);
@@ -31,6 +32,10 @@ export const GET = route(async ({ user, params }) => {
   };
 });
 
+/**
+ * Join the trip behind an invite code. The server records the join time (it decides which expenses the
+ * new member shares by default). Joining twice is a no-op; closed trips can't be joined.
+ */
 export const POST = route(async ({ user, params, body }) => {
   const { displayName } = parse(joinSchema, body);
   const db = adminDb();

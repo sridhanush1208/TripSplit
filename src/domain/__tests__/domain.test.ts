@@ -9,6 +9,7 @@ import { computeBalances, netMap } from "../balances";
 import { checkParticipants, defaultParticipants, isEligible } from "../eligibility";
 import { settlementSchema } from "../../lib/schemas";
 import { csvCell } from "../../lib/csv";
+import { estimateLeg, haversineKm, routeDistanceKm } from "../route";
 
 describe("Section 5 scenarios (same suite as /lab)", () => {
   for (const s of SCENARIOS) {
@@ -207,5 +208,24 @@ describe("CSV export cells", () => {
     expect(csvCell("-12.50")).toBe(`"-12.50"`);
     expect(csvCell("1200.00")).toBe(`"1200.00"`);
     expect(csvCell("Dinner")).toBe(`"Dinner"`);
+  });
+});
+
+describe("route distance", () => {
+  const delhi = { id: "d", lat: 28.6139, lng: 77.209 };
+  const jaipur = { id: "j", lat: 26.9124, lng: 75.7873 };
+  const ajmer = { id: "a", lat: 26.4499, lng: 74.6399 };
+
+  it("sums each leg's estimate for its own travel mode", () => {
+    const modes: Record<string, "train" | "bus"> = { "d>j": "train", "j>a": "bus" };
+    const total = routeDistanceKm([delhi, jaipur, ajmer], (f, t) => modes[`${f}>${t}`]);
+    expect(total).toBe(estimateLeg("train", haversineKm(delhi, jaipur)).km + estimateLeg("bus", haversineKm(jaipur, ajmer)).km);
+  });
+
+  it("uses car when a leg's mode is unknown and skips stops without a map pin", () => {
+    const unpinned = { id: "x", lat: null, lng: null };
+    expect(routeDistanceKm([delhi, unpinned, jaipur], () => undefined)).toBe(0);
+    expect(routeDistanceKm([delhi, jaipur], () => undefined)).toBe(estimateLeg("car", haversineKm(delhi, jaipur)).km);
+    expect(routeDistanceKm([delhi], () => undefined)).toBe(0);
   });
 });
