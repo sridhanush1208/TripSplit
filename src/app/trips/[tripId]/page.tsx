@@ -3,11 +3,12 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { CalendarDays, GripVertical, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
+import { CalendarDays, GripVertical, MapPin, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { MODE_META } from "@/components/icons";
+import { IdeasSheet } from "@/components/trip/IdeasSheet";
 import { formatStay, StopSheet, type StopSheetMode } from "@/components/trip/StopSheet";
 import { useTrip } from "@/components/trip/TripProvider";
 import { Badge, Button, Card, Skeleton } from "@/components/ui";
@@ -96,7 +97,7 @@ function LegRow({ from, to, leg, editable, onAdd }: { from: StopDoc; to: StopDoc
   );
 }
 
-function StopCard({ stop, index, total, editable, onEdit, onDelete }: { stop: StopDoc; index: number; total: number; editable: boolean; onEdit: () => void; onDelete: () => void }) {
+function StopCard({ stop, index, total, editable, onEdit, onDelete, onIdeas }: { stop: StopDoc; index: number; total: number; editable: boolean; onEdit: () => void; onDelete: () => void; onIdeas: () => void }) {
   const { tz } = useTrip();
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: stop.id, disabled: !editable });
   const role = index === 0 ? "Origin" : index === total - 1 ? "Destination" : `Stop ${index}`;
@@ -120,6 +121,14 @@ function StopCard({ stop, index, total, editable, onEdit, onDelete }: { stop: St
             </p>
           )}
           {stop.notes && <p className="mt-1 line-clamp-2 text-sm text-ink/80">{stop.notes}</p>}
+          <button
+            type="button"
+            onClick={onIdeas}
+            className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-accent-50 px-3 py-1 text-xs font-bold text-accent-600 transition hover:bg-accent-100"
+            aria-label={`Ideas for ${stop.name}: places to visit and local food`}
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Places & food ideas
+          </button>
         </div>
         {editable && (
           <div className="flex shrink-0 items-center">
@@ -142,6 +151,7 @@ function StopCard({ stop, index, total, editable, onEdit, onDelete }: { stop: St
 export default function RoutePage() {
   const { stops, legs, tripId, isClosed } = useTrip();
   const [sheet, setSheet] = useState<StopSheetMode>(null);
+  const [ideasFor, setIdeasFor] = useState<StopDoc | null>(null);
   const [pending, setPending] = useState<string[] | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   const editable = !isClosed;
@@ -219,7 +229,7 @@ export default function RoutePage() {
             <div>
               {ordered.map((s, i) => (
                 <div key={s.id}>
-                  <StopCard stop={s} index={i} total={ordered.length} editable={editable} onEdit={() => setSheet({ kind: "edit", stop: s })} onDelete={() => remove(s)} />
+                  <StopCard stop={s} index={i} total={ordered.length} editable={editable} onEdit={() => setSheet({ kind: "edit", stop: s })} onDelete={() => remove(s)} onIdeas={() => setIdeasFor(s)} />
                   {i < ordered.length - 1 && (
                     <LegRow
                       from={s}
@@ -258,6 +268,7 @@ export default function RoutePage() {
         </div>
       </section>
       <StopSheet mode={sheet} onClose={() => setSheet(null)} />
+      <IdeasSheet stop={ideasFor} onClose={() => setIdeasFor(null)} />
     </div>
   );
 }

@@ -129,6 +129,10 @@ All of these work on the deployed site:
 15. **Spending by stop** chart (expenses can be linked to a stop).
 16. **CSV export** and **print-friendly PDF** summary.
 17. Google sign-in **or** guest sign-in with just a name.
+18. **AI places & food ideas per stop (Google Gemini)**: tap **Places & food ideas** on any stop for 3–5 places to visit (with time needed), local dishes to try and practical tips, tuned to the month of travel and the planned stay length. Covers step 8 of the brief's sample scenario together with the route map and per-leg travel-time estimates.
+    - **Suggestions only:** the AI never calculates or touches money. Splits, balances and settlement are deterministic code.
+    - **Server-side only:** the key never reaches the browser. Replies use Gemini structured output (JSON schema) and are validated with Zod before display.
+    - **Limits and failures handled:** answers are cached in Firestore, so repeat views cost no quota. There's a 20-second timeout and a per-user daily cap. If the AI is down, rate-limited or not configured, the panel says so, offers retry and a travel-guide link, and the rest of the app works normally.
 
 ---
 
@@ -146,6 +150,7 @@ All of these work on the deployed site:
 | Map | Leaflet + react-leaflet + OpenStreetMap tiles; Photon geocoding |
 | Drag & drop | @dnd-kit |
 | Ordering | fractional-indexing |
+| AI suggestions (optional) | Google Gemini API (`gemini-2.5-flash`, structured JSON output), server-side, cached in Firestore |
 | Tests | Vitest (unit + end-to-end API against Firebase emulators) |
 | Hosting | Vercel (functions in Mumbai, `bom1`) |
 
@@ -164,8 +169,8 @@ Browser (React client)                       Vercel (Next.js API routes)        
 Key folders:
 ```
 src/domain/          pure money, eligibility, settlement, route and time logic (+ tests, scenarios)
-src/app/api/         route handlers: trips, join, members, stops, legs, expenses, settlements, demo
-src/lib/server/      auth wrapper, transactions, demo seeder
+src/app/api/         route handlers: trips, join, members, stops (+ AI ideas), legs, expenses, settlements, demo
+src/lib/server/      auth wrapper, transactions, demo seeder, Gemini client
 src/components/trip/ route planner, expense sheet, balances, settlement, map, invite
 src/app/lab/         Edge-Case Lab page
 e2e/                 end-to-end API test of the Rajasthan scenario
@@ -211,6 +216,7 @@ See [`.env.example`](.env.example). No secrets are committed.
 |---|---|---|
 | `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID` | Firebase console → Project settings → Your apps → Web app | Yes (public by design) |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firebase console → Project settings → Service accounts → Generate new private key | **No, server only** |
+| `GEMINI_API_KEY` (optional), `GEMINI_MODEL` (optional, default `gemini-2.5-flash`) | https://aistudio.google.com/apikey (free) | **No, server only** |
 | `NEXT_PUBLIC_USE_EMULATORS`, `FIRESTORE_EMULATOR_HOST`, `FIREBASE_AUTH_EMULATOR_HOST` | Local development only | – |
 
 ## Deploy
@@ -227,7 +233,7 @@ See [`.env.example`](.env.example). No secrets are committed.
 ## Testing
 
 ```bash
-npm test            # 19 unit tests: every Section 5 scenario + the Rajasthan release test
+npm test            # 25 unit tests: every Section 5 scenario, the Rajasthan release test, the Gemini client
 npm run test:e2e    # 16 end-to-end API checks against the running app + emulators
 E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 16 checks against the live deployment
 npm run lint
