@@ -273,6 +273,20 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     expect(net[neha.uid]).toBe(0);
   });
 
+  it("the same suggested payment saved twice at once is recorded only once", async () => {
+    const pay = () => call(riya, "POST", `/api/trips/${tripId}/settlements`, { from: riya.uid, to: aman.uid, amountMinor: 170000 });
+    const statuses = (await Promise.all([pay(), pay()])).map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 409]);
+    const retry = await pay();
+    expect(retry.status).toBe(409);
+    expect(retry.json.error).toMatch(/already/);
+    const all = await list<Expense>(`trips/${tripId}/expenses`);
+    expect(all.filter((e) => e.kind === "settlement" && e.paidBy === riya.uid)).toHaveLength(1);
+    const net = netMap(computeBalances([aman, riya, karan, neha].map((u) => ({ id: u.uid })), all));
+    expect(net[riya.uid]).toBe(0);
+    expect(net[aman.uid]).toBe(290000);
+  });
+
   it("the one-click demo creates a private Rajasthan trip", async () => {
     const r = await call(stranger, "POST", "/api/demo", {});
     expect(r.status).toBe(200);

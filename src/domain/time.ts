@@ -51,6 +51,15 @@ export function fromLocalInput(value: string, tz: string): number {
   return guess;
 }
 
+/**
+ * Timestamp to save for a minute-precision datetime field. If the field still shows its original
+ * value, keep the original exact time (seconds included): people were pre-selected using that exact
+ * time, and rounding it down to the minute could put it before a member's join time.
+ */
+export function resolveInputTime(value: string, tz: string, original: { value: string; ms: number }): number {
+  return value === original.value ? original.ms : fromLocalInput(value, tz);
+}
+
 function offsetMs(ms: number, tz: string): number {
   const p = zonedParts(ms, tz);
   const asUtc = Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s);

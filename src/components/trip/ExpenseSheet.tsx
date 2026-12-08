@@ -8,7 +8,7 @@ import { Avatar, Badge, Button, Chip, Field, Input, Segmented, Select, Sheet } f
 import { defaultParticipants, ineligibleReason, orderMembers } from "@/domain/eligibility";
 import { formatMoney, minorToDecimalString, parseToMinor } from "@/domain/money";
 import { computeShares, sumShares } from "@/domain/split";
-import { formatDateTime, fromLocalInput, toLocalInput } from "@/domain/time";
+import { formatDateTime, resolveInputTime, toLocalInput } from "@/domain/time";
 import { CATEGORIES, type Category, type SplitType } from "@/domain/types";
 import { api, ApiError, errorMessage } from "@/lib/client/api";
 import { cn } from "@/lib/cn";
@@ -65,9 +65,14 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
     stopId: e.stopId ?? "",
   });
 
+  // The exact time the form started from (seconds included). Kept while the "When" field is untouched.
+  const [origin, setOrigin] = useState(() => {
+    const ms = mode.kind === "edit" ? mode.expense.occurredAt : Date.now();
+    return { ms, value: toLocalInput(ms, tz) };
+  });
   const [d, setD] = useState<Draft>(() => {
     if (mode.kind === "edit") return fromExpense(mode.expense);
-    const now = Date.now();
+    const now = origin.ms;
     const lastPayer = localStorage.getItem(`ts:lastPayer:${tripId}`);
     const lastCat = localStorage.getItem(`ts:lastCat:${tripId}`) as Category | null;
     return {
@@ -92,7 +97,7 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const occurredAt = fromLocalInput(d.when, tz);
+  const occurredAt = resolveInputTime(d.when, tz, origin);
   const amountMinor = parseToMinor(d.amount, currency);
 
   const ordered = useMemo(() => orderMembers(members.filter((m) => d.selected.includes(m.id))).map((m) => m.id), [d, members]);
@@ -226,6 +231,7 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
                 variant="outline"
                 onClick={() => {
                   setD(fromExpense(conflict));
+                  setOrigin({ ms: conflict.occurredAt, value: toLocalInput(conflict.occurredAt, tz) });
                   setBaseVersion(conflict.version);
                   setConflict(null);
                 }}
@@ -293,7 +299,7 @@ function ExpenseForm({ mode, onClose }: { mode: NonNullable<ExpenseSheetMode>; o
           <Field label="When" htmlFor="when" hint={`Decides who was on the trip (${tz})`}>
             <Input id="when" type="datetime-local" value={d.when} onChange={(e) => {
                 const when = e.target.value;
-                const at = fromLocalInput(when, tz);
+                const at = resolveInputTime(when, tz, origin);
                 set(touched || Number.isNaN(at) ? { when } : { when, selected: defaultParticipants(members, at) });
               }}
             />

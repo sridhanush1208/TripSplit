@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { Expense } from "../types";
+import type { Expense, Member } from "../types";
 import { SCENARIOS } from "../scenarios";
 import { computeShares, allocate, sumShares } from "../split";
 import { parseToMinor, minorToDecimalString } from "../money";
-import { fromLocalInput, toLocalInput, dayKey, tripDayNumber } from "../time";
-import { settle } from "../settle";
+import { fromLocalInput, toLocalInput, dayKey, tripDayNumber, resolveInputTime } from "../time";
+import { maxSettlement, settle } from "../settle";
 import { computeBalances, netMap } from "../balances";
-import { checkParticipants } from "../eligibility";
+import { checkParticipants, defaultParticipants } from "../eligibility";
 
 describe("Section 5 scenarios (same suite as /lab)", () => {
   for (const s of SCENARIOS) {
@@ -74,5 +74,54 @@ describe("settlement and history", () => {
     ];
     const r = checkParticipants({ members, participants: ["A", "N"], occurredAt: 50, actorIsAdmin: false, previousOverrideIds: ["N"] });
     expect(r.ok).toBe(true);
+  });
+});
+
+describe("same-minute join (regression)", () => {
+  // Neha joins at 13:00:40; someone opens Quick Add at 13:00:55. The time field shows 13:00.
+  const tz = "Asia/Kolkata";
+  const joinedAt = fromLocalInput("2026-12-04T13:00", tz) + 40_000;
+  const openedAt = joinedAt + 15_000;
+  const members: Member[] = [
+    { id: "A", displayName: "Aman", role: "admin", joinedAt: 0, leftAt: null },
+    { id: "N", displayName: "Neha", role: "member", joinedAt, leftAt: null },
+  ];
+  const field = { value: toLocalInput(openedAt, tz), ms: openedAt };
+
+  it("an untouched time field keeps the exact second, so the pre-selected late joiner is accepted", () => {
+    const picked = defaultParticipants(members, openedAt);
+    expect(picked).toEqual(["A", "N"]);
+    const occurredAt = resolveInputTime(field.value, tz, field);
+    expect(occurredAt).toBe(openedAt);
+    expect(checkParticipants({ members, participants: picked, occurredAt, actorIsAdmin: false }).ok).toBe(true);
+  });
+
+  it("the old behaviour (rounding to the minute) would have rejected the same save", () => {
+    const rounded = fromLocalInput(field.value, tz);
+    expect(rounded).toBeLessThan(joinedAt);
+    expect(checkParticipants({ members, participants: ["A", "N"], occurredAt: rounded, actorIsAdmin: false }).ok).toBe(false);
+  });
+
+  it("a time the user actually changes is used as typed", () => {
+    expect(resolveInputTime("2026-12-04T19:00", tz, field)).toBe(fromLocalInput("2026-12-04T19:00", tz));
+  });
+});
+
+describe("settle-up payments can't be recorded twice", () => {
+  it("a suggested transfer fits once; the same transfer again does not", () => {
+    const net = { A: 490000, R: -170000, K: -290000, N: -30000 };
+    expect(maxSettlement(net, "R", "A")).toBe(170000);
+    const after = { ...net, A: net.A - 170000, R: 0 }; // R → A ₹1,700 recorded
+    expect(maxSettlement(after, "R", "A")).toBe(0);
+  });
+
+  it("partial payments are allowed up to what is still owed", () => {
+    const net = { A: 500, B: -500 };
+    expect(maxSettlement(net, "B", "A")).toBe(500);
+    expect(maxSettlement({ A: 200, B: -200 }, "B", "A")).toBe(200);
+  });
+
+  it("someone who is owed money can't be recorded as paying", () => {
+    expect(maxSettlement({ A: 500, B: -500 }, "A", "B")).toBe(0);
   });
 });

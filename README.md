@@ -87,6 +87,7 @@ All money logic lives in [`src/domain/`](src/domain) as pure, deterministic Type
 - In the expense form, people outside their window are greyed out with "Joined 5 Dec, 2:00 pm" / "Left …". **Only a Trip Admin can tick them**; the server enforces this and records the inclusion as an override (shown with an "Override" badge).
 - **Saved shares are history.** When an expense is saved, each person's final share is stored with it (`sharesMinor`). Later membership changes never silently rewrite old expenses. If an Admin marks someone as left from a past time, the app lists the saved expenses that still include them so the Admin can decide to edit them.
 - Times are stored in UTC and shown in the trip's timezone.
+- **Second-precise times.** The date-time field only shows minutes, so an untouched field keeps the exact original time (seconds included). Without this, someone who joined at 13:00:40 and was pre-selected for a 13:00:55 expense would have been rejected, because the time saved would have been 13:00:00. Regression tests cover it ([`time.ts`](src/domain/time.ts) `resolveInputTime`).
 
 ### Balances ([`balances.ts`](src/domain/balances.ts))
 `net = total paid − total consumed (sum of the person's saved shares)`. Positive means the person is owed money. The payer's own share cancels out automatically, so nobody "owes themselves". Recorded settle-up payments are included.
@@ -102,6 +103,7 @@ Known-answer check: debtors owe ₹8, ₹7, ₹3 and creditors are owed ₹10, �
 ### Concurrency (two people editing at once)
 - Every stop, leg and expense is its own document, so edits to different items never collide.
 - Every edit carries the version it started from. If someone else saved first, the server rejects the stale write (HTTP 409) and the form shows **the latest saved version next to your preserved draft**: *Use their version* or *Keep my draft*. Nothing is silently overwritten.
+- **Settle-up payments can't be recorded twice.** Inside a transaction the server recomputes live balances and refuses a payment larger than the payer still owes or the receiver is still owed. If two people tap *Mark as paid* on the same suggestion at once, or a request is retried, exactly one payment is recorded and the other gets a clear message. Partial payments still work.
 - Route inserts, deletes and reorders update the stop order **and all affected legs in a single Firestore transaction**. Stop order uses fractional indexing, so inserting between two stops never renumbers the rest.
 
 ### Security
@@ -118,7 +120,7 @@ All of these work on the deployed site:
 4. **One-click private demo** of the brief's Rajasthan scenario for every visitor.
 5. **Edge-Case Lab (`/lab`)**: runs the Section 5 scenarios and the Rajasthan release test live, showing the numbers.
 6. **Provably minimal settlement** with honest labelling ("Minimum payments" vs "Simplified settlement") and a "debts → payments" summary.
-7. **Settle-up tracking**: mark suggested payments as paid (and undo); balances update for everyone.
+7. **Settle-up tracking**: mark suggested payments as paid (and undo); balances update for everyone. Duplicate or concurrent records of the same payment are blocked on the server.
 8. **Balance time slider** and **"Why this balance"** breakdown per person.
 9. **Shares and percent splits** in addition to equal and exact.
 10. **Conflict-safe editing**: latest version shown next to your preserved draft.
@@ -227,16 +229,16 @@ See [`.env.example`](.env.example). No secrets are committed.
 4. **Firebase → Authentication → Settings → Authorized domains:** add your `*.vercel.app` domain so Google sign-in works.
 5. **Optional, AI ideas:** add `GEMINI_API_KEY` in Vercel as a secret (server only) and redeploy. Without it the ideas panel explains that AI is not set up, and nothing else changes.
 
-> **Deployment note:** `package.json` pins Node 22 and overrides `jose` to v5 for `jwks-rsa` (a `firebase-admin` dependency). jose v6 is ESM-only, and the Vercel function runtime refused to `require()` it, which made every API call fail with a 500.
+> **Deployment note:** `package.json` pins Node 22 and overrides `jose` to v5 for `jwks-rsa` (a `firebase-admin` dependency). jose v6 is ESM-only, and the Vercel function runtime refused to `require()` it, which made every API call fail with a 500. It also overrides `@grpc/grpc-js` to 1.14.7 under `@firebase/firestore` (the latest `firebase` still pins 1.9.x, flagged by GHSA-m9gg-hp2v-232j; that code path only runs in Node, never in TripSplit's browser use). `npm audit --omit=dev` reports 0 vulnerabilities.
 
 ---
 
 ## Testing
 
 ```bash
-npm test            # 26 unit tests: every Section 5 scenario, the Rajasthan release test, the Gemini client
-npm run test:e2e    # 16 end-to-end API checks against the running app + emulators
-E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 16 checks against the live deployment
+npm test            # 32 unit tests: every Section 5 scenario, the Rajasthan release test, same-minute join and duplicate-payment regressions, the Gemini client
+npm run test:e2e    # 17 end-to-end API checks against the running app + emulators
+E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 17 checks against the live deployment
 npm run lint
 npm run typecheck
 ```
@@ -251,9 +253,9 @@ npm run typecheck
 | Neha | Charged only ₹300 for the scooter, nothing for the hotel or Day 2 dinner |
 | Route after Day 3 | Delhi → Jaipur → Ajmer → Pushkar → Udaipur, legs train / cab / cab / bus |
 
-The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments.
+The end-to-end test also checks: unauthenticated and non-member requests are refused; a Member cannot include a late joiner in an earlier expense but an Admin can; only the Admin can change join times or close the trip; a stale edit of the same expense is rejected with the latest version; ₹100 ÷ 3 is saved as 33.34 + 33.33 + 33.33; exact splits that don't add up are rejected; a closed trip refuses new expenses but still accepts settle-up payments; the same payment saved twice at once is recorded only once.
 
-All 16 checks pass against the live deployment (real Firebase, five separate users).
+All 17 checks pass against the live deployment (real Firebase, five separate users), including two simultaneous *Mark as paid* saves of the same payment: exactly one is recorded.
 
 **Two-session manual test** (live URL): open the same trip in two browsers (e.g. one normal, one private window as a guest who joined by code). Insert a stop and change a travel mode in one: the other updates instantly. Edit the same expense in both and save both: the second shows the conflict panel with your draft preserved.
 

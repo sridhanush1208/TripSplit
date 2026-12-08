@@ -242,3 +242,7 @@ export function pickColor(members: MemberDoc[]): string {
   const used = new Set(members.map((m) => m.color));
   return MEMBER_COLORS.find((c) => !used.has(c)) ?? MEMBER_COLORS[members.length % MEMBER_COLORS.length];
 }
+
+export async function readExpenses(tx: Transaction, db: Firestore, tripId: string) {
+  return readAll<ExpenseDoc>(tx, db, tripId, "expenses");
+}

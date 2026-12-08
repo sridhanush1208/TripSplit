@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button, Field, Input, Segmented, Sheet } from "@/components/ui";
 import { isEligible } from "@/domain/eligibility";
 import { formatMoney } from "@/domain/money";
-import { formatDateTime, fromLocalInput, toLocalInput } from "@/domain/time";
+import { formatDateTime, fromLocalInput, resolveInputTime, toLocalInput } from "@/domain/time";
 import { api, errorMessage } from "@/lib/client/api";
 import type { MemberDoc } from "@/lib/types";
 import { useTrip } from "./TripProvider";
@@ -25,8 +25,9 @@ function MemberForm({ member, onClose }: { member: MemberDoc; onClose: () => voi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const joinedAt = joined ? fromLocalInput(joined, tz) : member.joinedAt;
-  const leftAt = left ? fromLocalInput(left, tz) : null;
+  // Untouched fields keep the exact saved time (seconds included) instead of rounding to the minute.
+  const joinedAt = joined ? resolveInputTime(joined, tz, { value: toLocalInput(member.joinedAt, tz), ms: member.joinedAt }) : member.joinedAt;
+  const leftAt = left ? (member.leftAt != null ? resolveInputTime(left, tz, { value: toLocalInput(member.leftAt, tz), ms: member.leftAt }) : fromLocalInput(left, tz)) : null;
 
   // Saved expenses that include this person outside their (new) membership window.
   const affected = useMemo(

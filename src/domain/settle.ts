@@ -121,3 +121,12 @@ export function rawDebtCount(expenses: { kind: string; paidBy: MemberId; sharesM
   }
   return [...pair.values()].filter((v) => v !== 0).length;
 }
+
+/**
+ * Largest settle-up payment `from` → `to` that still makes sense: no more than `from` owes and no more
+ * than `to` is owed. A suggested transfer always fits, so recording the same suggestion twice (two
+ * people tapping "Mark as paid", or a retry) is caught because the second one no longer fits.
+ */
+export function maxSettlement(net: Record<string, number>, from: string, to: string): number {
+  return Math.max(0, Math.min(-(net[from] ?? 0), net[to] ?? 0));
+}
