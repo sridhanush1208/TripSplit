@@ -2,10 +2,14 @@ import { createHash } from "node:crypto";
 import { ideasSchema, type StopIdeas } from "@/lib/ideas";
 import { HttpError } from "./http";
 
-const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 15_000; // per model attempt
+const HEDGE_MS = 6_000; // ask the fallback model too if the primary is this slow
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const FALLBACK_MODEL = "gemini-flash-lite-latest";
 
-export const geminiModel = () => process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
-export const geminiConfigured = () => Boolean(process.env.GEMINI_API_KEY?.trim());
+export const geminiModel = () => process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+/** Primary model, then a fallback with its own free-tier quota (used on 404, 429, 5xx or timeout). */
+const modelChain = () => [...new Set([geminiModel(), FALLBACK_MODEL])];
 
 // Gemini structured output: the reply must match this JSON shape.
 const responseSchema = {
@@ -67,15 +71,14 @@ function prompt(i: IdeasInput) {
   ].join("\n");
 }
 
-/** Calls Gemini once and validates the reply. Throws an HttpError with a friendly message on any failure. */
-export async function generateIdeas(input: IdeasInput): Promise<StopIdeas> {
-  const key = process.env.GEMINI_API_KEY?.trim();
-  if (!key) throw new HttpError(503, "AI suggestions are not set up on this deployment. Everything else works normally.");
+type Attempt = { ok: true; ideas: StopIdeas } | { ok: false; status: number; message: string };
+
+async function attempt(model: string, key: string, input: IdeasInput): Promise<Attempt> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel())}:generateContent`, {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
@@ -85,21 +88,66 @@ export async function generateIdeas(input: IdeasInput): Promise<StopIdeas> {
       signal: ctrl.signal,
     });
   } catch {
-    throw new HttpError(504, "The AI took too long to answer. Try again in a moment.");
+    return { ok: false, status: 504, message: "The AI took too long to answer. Try again in a moment." };
   } finally {
     clearTimeout(timer);
   }
-  if (res.status === 429) throw new HttpError(429, "The AI is busy right now (free-tier limit). Try again in a minute.");
+  if (res.status === 429) return { ok: false, status: 429, message: "The AI is busy right now (free-tier limit). Try again in a minute." };
   if (!res.ok) {
-    console.error("Gemini error", res.status, (await res.text().catch(() => "")).slice(0, 300));
-    throw new HttpError(502, "AI suggestions are unavailable right now. Your trip is unaffected.");
+    console.error("Gemini error", model, res.status, (await res.text().catch(() => "")).slice(0, 300));
+    return { ok: false, status: 502, message: "AI suggestions are unavailable right now. Your trip is unaffected." };
   }
   const json = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null;
   const text = json?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
   try {
-    return ideasSchema.parse(JSON.parse(text));
+    return { ok: true, ideas: ideasSchema.parse(JSON.parse(text)) };
   } catch {
-    console.error("Gemini returned an unexpected shape", text.slice(0, 200));
-    throw new HttpError(502, "The AI gave an answer we couldn't read. Try again.");
+    console.error("Gemini returned an unexpected shape", model, text.slice(0, 200));
+    return { ok: false, status: 502, message: "The AI gave an answer we couldn't read. Try again." };
   }
+}
+
+/**
+ * Asks Gemini and validates the reply. Throws a friendly HttpError on failure.
+ * Hedged: if the primary model fails, or hasn't answered within HEDGE_MS, the fallback model
+ * is asked too and the first valid answer wins (free-tier latency varies a lot).
+ */
+export async function generateIdeas(input: IdeasInput): Promise<StopIdeas> {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key) throw new HttpError(503, "AI suggestions are not set up on this deployment. Everything else works normally.");
+  const [primary, fallback] = modelChain();
+  return new Promise<StopIdeas>((resolve, reject) => {
+    let pending = 0;
+    let settled = false;
+    let last: Attempt = { ok: false, status: 502, message: "AI suggestions are unavailable right now. Your trip is unaffected." };
+    let hedge: ReturnType<typeof setTimeout> | undefined;
+    let fallbackStarted = !fallback;
+    const run = (model: string) => {
+      pending++;
+      attempt(model, key, input).then((r) => {
+        pending--;
+        if (settled) return;
+        if (r.ok) {
+          settled = true;
+          clearTimeout(hedge);
+          return resolve(r.ideas);
+        }
+        last = r;
+        if (!fallbackStarted) {
+          startFallback();
+        } else if (pending === 0) {
+          settled = true;
+          reject(new HttpError(last.status, last.message));
+        }
+      });
+    };
+    const startFallback = () => {
+      if (fallbackStarted) return;
+      fallbackStarted = true;
+      clearTimeout(hedge);
+      run(fallback!);
+    };
+    run(primary);
+    if (fallback) hedge = setTimeout(startFallback, HEDGE_MS);
+  });
 }

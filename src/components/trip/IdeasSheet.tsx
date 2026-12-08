@@ -10,6 +10,7 @@ import { useTrip } from "./TripProvider";
 
 // Session cache so reopening a stop is instant (the server caches too).
 const memo = new Map<string, IdeasResponse>();
+const inflight = new Map<string, Promise<IdeasResponse>>();
 const memoKey = (tripId: string, s: StopDoc) => `${tripId}/${s.id}/${s.name}/${s.arrivalAt ?? ""}/${s.departureAt ?? ""}`;
 
 export function IdeasSheet({ stop, onClose }: { stop: StopDoc | null; onClose: () => void }) {
@@ -27,12 +28,18 @@ function IdeasBody({ stop, onClose }: { stop: StopDoc; onClose: () => void }) {
   useEffect(() => {
     if (request.n === 0) return;
     let live = true;
-    api<IdeasResponse>(`/api/trips/${tripId}/stops/${stop.id}/ideas`, { body: { refresh: request.refresh } })
-      .then((r) => {
+    // One network request per (stop, attempt), even if the effect runs twice (React Strict Mode).
+    const flightKey = `${key}#${request.n}`;
+    let p = inflight.get(flightKey);
+    if (!p) {
+      p = api<IdeasResponse>(`/api/trips/${tripId}/stops/${stop.id}/ideas`, { body: { refresh: request.refresh } }).then((r) => {
         memo.set(key, r);
-        if (live) setData(r);
-      })
-      .catch((e) => live && setError(errorMessage(e)));
+        return r;
+      });
+      inflight.set(flightKey, p);
+      p.catch(() => {}).finally(() => inflight.delete(flightKey));
+    }
+    p.then((r) => live && setData(r)).catch((e) => live && setError(errorMessage(e)));
     return () => {
       live = false;
     };

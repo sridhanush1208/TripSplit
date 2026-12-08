@@ -132,7 +132,7 @@ All of these work on the deployed site:
 18. **AI places & food ideas per stop (Google Gemini)**: tap **Places & food ideas** on any stop for 3–5 places to visit (with time needed), local dishes to try and practical tips, tuned to the month of travel and the planned stay length. Covers step 8 of the brief's sample scenario together with the route map and per-leg travel-time estimates.
     - **Suggestions only:** the AI never calculates or touches money. Splits, balances and settlement are deterministic code.
     - **Server-side only:** the key never reaches the browser. Replies use Gemini structured output (JSON schema) and are validated with Zod before display.
-    - **Limits and failures handled:** answers are cached in Firestore, so repeat views cost no quota. There's a 20-second timeout and a per-user daily cap. If the AI is down, rate-limited or not configured, the panel says so, offers retry and a travel-guide link, and the rest of the app works normally.
+    - **Limits and failures handled:** answers are cached in Firestore, so repeat views cost no quota. If the first model fails or is slow (6 s), a second model is asked in parallel and the first valid answer wins (15 s cap); there is also a per-user daily cap. If the AI is down, rate-limited or not configured, the panel says so, offers retry and a travel-guide link, and the rest of the app works normally.
 
 ---
 
@@ -150,7 +150,7 @@ All of these work on the deployed site:
 | Map | Leaflet + react-leaflet + OpenStreetMap tiles; Photon geocoding |
 | Drag & drop | @dnd-kit |
 | Ordering | fractional-indexing |
-| AI suggestions (optional) | Google Gemini API (`gemini-2.5-flash`, structured JSON output), server-side, cached in Firestore |
+| AI suggestions (optional) | Google Gemini API (`gemini-3.5-flash-lite` with automatic fallback, structured JSON output), server-side, cached in Firestore |
 | Tests | Vitest (unit + end-to-end API against Firebase emulators) |
 | Hosting | Vercel (functions in Mumbai, `bom1`) |
 
@@ -216,7 +216,7 @@ See [`.env.example`](.env.example). No secrets are committed.
 |---|---|---|
 | `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID` | Firebase console → Project settings → Your apps → Web app | Yes (public by design) |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firebase console → Project settings → Service accounts → Generate new private key | **No, server only** |
-| `GEMINI_API_KEY` (optional), `GEMINI_MODEL` (optional, default `gemini-2.5-flash`) | https://aistudio.google.com/apikey (free) | **No, server only** |
+| `GEMINI_API_KEY` (optional), `GEMINI_MODEL` (optional, default `gemini-3.5-flash-lite`, falls back to `gemini-flash-lite-latest`) | https://aistudio.google.com/apikey (free) | **No, server only** |
 | `NEXT_PUBLIC_USE_EMULATORS`, `FIRESTORE_EMULATOR_HOST`, `FIREBASE_AUTH_EMULATOR_HOST` | Local development only | – |
 
 ## Deploy

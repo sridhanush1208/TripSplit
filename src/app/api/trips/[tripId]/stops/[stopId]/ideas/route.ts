@@ -7,7 +7,7 @@ import { cacheKey, generateIdeas, geminiModel } from "@/lib/server/gemini";
 import { tripRef } from "@/lib/server/trips";
 import type { StopDoc, TripDoc } from "@/lib/types";
 
-export const maxDuration = 30;
+export const maxDuration = 40;
 
 const DAILY_LIMIT = 40; // fresh AI generations per user per day; cached answers are free
 

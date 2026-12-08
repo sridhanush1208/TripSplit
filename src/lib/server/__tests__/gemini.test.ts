@@ -55,6 +55,20 @@ describe("Gemini ideas client", () => {
     await expect(generateIdeas(input)).rejects.toMatchObject({ status: 504 });
   });
 
+  it("falls back to a second model when the first is unavailable", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "k");
+    vi.stubEnv("GEMINI_MODEL", "retired-model");
+    const f = vi.fn(async (url: string) =>
+      url.includes("retired-model")
+        ? new Response(JSON.stringify({ error: "gone" }), { status: 404 })
+        : new Response(JSON.stringify(candidate(JSON.stringify(good))), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", f);
+    const ideas = await generateIdeas(input);
+    expect(ideas.food[0].name).toBe("Dal baati churma");
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
   it("cache key is stable across spacing/case and changes with month", () => {
     const a = cacheKey("m", input, 26.91, 75.78);
     expect(cacheKey("m", { ...input, place: "  jaipur " }, 26.91, 75.78)).toBe(a);
