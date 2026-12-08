@@ -1,7 +1,9 @@
 # TripSplit — Master Plan
 **Event:** GDG IIT Patna × Hack2Skill, solo 1-day hackathon
 **Window:** kick-off 7 Dec 09:00 IST → **submission deadline 8 Dec 18:00 IST**
-**Status:** v2, revised after peer review (no code written yet). Changes from v1 are listed in Section 14.
+**Status:** v2, revised after peer review. Changes from v1 are listed in Section 14.
+
+> **Outcome (8 Dec):** everything in this plan is built and live at https://gotripsplit.vercel.app. The Rajasthan release test passes as a unit test, against the live deployment (16 end-to-end checks with five separate users) and on `/lab`. Of the deferred extras, the Gemini per-stop suggestions were built (README extra #18). Presence avatars, UPI, receipt scan and natural-language entry were left out. The [README](README.md) is the up-to-date reference.
 
 ---
 

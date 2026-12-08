@@ -151,7 +151,7 @@ All of these work on the deployed site:
 | Drag & drop | @dnd-kit |
 | Ordering | fractional-indexing |
 | AI suggestions (optional) | Google Gemini API (`gemini-3.5-flash-lite` with automatic fallback, structured JSON output), server-side, cached in Firestore |
-| Tests | Vitest (unit + end-to-end API against Firebase emulators) |
+| Tests | Vitest (unit tests + an end-to-end API suite that runs against Firebase emulators or the live deployment) |
 | Hosting | Vercel (functions in Mumbai, `bom1`) |
 
 ```
@@ -223,8 +223,9 @@ See [`.env.example`](.env.example). No secrets are committed.
 
 1. **Firebase** (free Spark plan): create a project → Firestore (production mode, `asia-south1`) → Authentication: enable **Google** and **Anonymous** → add a Web app → generate a service-account key.
 2. **Firestore rules:** paste [`firestore.rules`](firestore.rules) into Firestore → Rules and publish (or `npx firebase deploy --only firestore:rules --project <id>`).
-3. **Vercel:** import the GitHub repo, add the environment variables above (paste `FIREBASE_PRIVATE_KEY` exactly as in the JSON file, with `\n`), deploy.
+3. **Vercel:** import the GitHub repo, add the environment variables above, deploy. Paste the **whole** `FIREBASE_PRIVATE_KEY`, from `-----BEGIN PRIVATE KEY-----` to `-----END PRIVATE KEY-----`, either with real line breaks or on one line with `\n`. If only the first line is pasted, every API call returns 401 ("Failed to parse private key" in the function logs).
 4. **Firebase → Authentication → Settings → Authorized domains:** add your `*.vercel.app` domain so Google sign-in works.
+5. **Optional, AI ideas:** add `GEMINI_API_KEY` in Vercel as a secret (server only) and redeploy. Without it the ideas panel explains that AI is not set up, and nothing else changes.
 
 > **Deployment note:** `package.json` pins Node 22 and overrides `jose` to v5 for `jwks-rsa` (a `firebase-admin` dependency). jose v6 is ESM-only, and the Vercel function runtime refused to `require()` it, which made every API call fail with a 500.
 
@@ -233,7 +234,7 @@ See [`.env.example`](.env.example). No secrets are committed.
 ## Testing
 
 ```bash
-npm test            # 25 unit tests: every Section 5 scenario, the Rajasthan release test, the Gemini client
+npm test            # 26 unit tests: every Section 5 scenario, the Rajasthan release test, the Gemini client
 npm run test:e2e    # 16 end-to-end API checks against the running app + emulators
 E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 16 checks against the live deployment
 npm run lint
@@ -268,8 +269,12 @@ All 16 checks pass against the live deployment (real Firebase, five separate use
 |---|---|---|---|
 | ![](docs/screenshots/summary.jpg) | ![](docs/screenshots/mobile-expenses.jpg) | ![](docs/screenshots/mobile-split.jpg) | ![](docs/screenshots/mobile-lab.jpg) |
 
+| AI places & food ideas (Gemini) | Phone: local food to try |
+|---|---|
+| ![](docs/screenshots/ideas.jpg) | ![](docs/screenshots/mobile-ideas.jpg) |
+
 ---
 
 ## Open-source libraries and boilerplate
 
-Project scaffolded with `create-next-app`. Libraries used (all open source): Next.js, React, Tailwind CSS, Firebase JS SDK, Firebase Admin SDK, firebase-tools (emulators), Zod, Recharts, Leaflet, react-leaflet, @dnd-kit, fractional-indexing, nanoid, qrcode, sonner, lucide-react, clsx, tailwind-merge, Vitest, cross-env. Map data © OpenStreetMap contributors; geocoding by Photon (komoot).
+Project scaffolded with `create-next-app`. Libraries used (all open source): Next.js, React, Tailwind CSS, Firebase JS SDK, Firebase Admin SDK, firebase-tools (emulators), Zod, Recharts, Leaflet, react-leaflet, @dnd-kit, fractional-indexing, nanoid, qrcode, sonner, lucide-react, clsx, tailwind-merge, Vitest, cross-env. Map data © OpenStreetMap contributors; geocoding by Photon (komoot). External services: Google Gemini API (optional AI suggestions only), Wikivoyage (travel-guide links). This README, the plan and much of the code were written with help from Claude Code (Anthropic) during the event.
