@@ -103,7 +103,7 @@ Known-answer check: debtors owe ₹8, ₹7, ₹3 and creditors are owed ₹10, �
 ### Concurrency (two people editing at once)
 - Every stop, leg and expense is its own document, so edits to different items never collide.
 - Every edit carries the version it started from. If someone else saved first, the server rejects the stale write (HTTP 409) and the form shows **the latest saved version next to your preserved draft**: *Use their version* or *Keep my draft*. Nothing is silently overwritten.
-- **Settle-up payments can't be recorded twice.** Each *Mark as paid* sends an **idempotency key**: who pays whom, how much, and the balances the suggestion was computed from ([`settle.ts`](src/domain/settle.ts) `settlementKey`). The server turns the key into the payment's document id and checks it in the same Firestore transaction that writes the payment. Double taps, network retries and two people recording the same suggestion at once all return the one existing record, even for a small partial amount. As a second guard, the server refuses any payment larger than the payer still owes or the receiver is still owed.
+- **Settle-up payments can't be recorded twice.** Each *Mark as paid* sends an **idempotency key**: who pays whom, how much, and a SHA-256 hash of the balances the suggestion was computed from ([`settle.ts`](src/domain/settle.ts) `settlementKey`). The hash keeps the key a fixed size however large the group is. The server turns the key into the payment's document id and checks it in the same Firestore transaction that writes the payment. Double taps, network retries and two people recording the same suggestion at once all return the one existing record, even for a small partial amount. As a second guard, the server refuses any payment larger than the payer still owes or the receiver is still owed.
 - Route inserts, deletes and reorders update the stop order **and all affected legs in a single Firestore transaction**. Stop order uses fractional indexing, so inserting between two stops never renumbers the rest.
 
 ### Security
@@ -236,7 +236,7 @@ See [`.env.example`](.env.example). No secrets are committed.
 ## Testing
 
 ```bash
-npm test            # 35 unit tests: every Section 5 scenario, the Rajasthan release test, same-minute join and duplicate-payment regressions, the Gemini client
+npm test            # 36 unit tests: every Section 5 scenario, the Rajasthan release test, same-minute join and duplicate-payment regressions, the Gemini client
 npm run test:e2e    # 19 end-to-end API checks against the running app + emulators
 E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 19 checks against the live deployment
 npm run lint

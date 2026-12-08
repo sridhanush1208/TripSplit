@@ -7,6 +7,7 @@ import { fromLocalInput, toLocalInput, dayKey, tripDayNumber, resolveInputTime }
 import { maxSettlement, settle, settlementKey } from "../settle";
 import { computeBalances, netMap } from "../balances";
 import { checkParticipants, defaultParticipants } from "../eligibility";
+import { settlementSchema } from "../../lib/schemas";
 
 describe("Section 5 scenarios (same suite as /lab)", () => {
   for (const s of SCENARIOS) {
@@ -128,18 +129,31 @@ describe("settle-up payments can't be recorded twice", () => {
 
 describe("settle-up idempotency key", () => {
   const net = { A: 490000, R: -170000, K: -290000, N: -30000, Z: 0 };
-  it("is the same for everyone looking at the same suggestion (key order and zero balances don't matter)", () => {
+  it("is the same for everyone looking at the same suggestion (key order and zero balances don't matter)", async () => {
     const shuffled = { Z: 0, N: -30000, K: -290000, R: -170000, A: 490000 };
-    expect(settlementKey("K", "A", 200, shuffled)).toBe(settlementKey("K", "A", 200, net));
+    expect(await settlementKey("K", "A", 200, shuffled)).toBe(await settlementKey("K", "A", 200, net));
   });
-  it("changes once balances change, so a genuine second payment gets a new key", () => {
+  it("changes once balances change, so a genuine second payment gets a new key", async () => {
     const after = { ...net, A: net.A - 200, K: net.K + 200 };
-    expect(settlementKey("K", "A", 200, after)).not.toBe(settlementKey("K", "A", 200, net));
+    expect(await settlementKey("K", "A", 200, after)).not.toBe(await settlementKey("K", "A", 200, net));
   });
-  it("differs by payer, receiver and amount", () => {
-    const k = settlementKey("K", "A", 200, net);
-    expect(settlementKey("R", "A", 200, net)).not.toBe(k);
-    expect(settlementKey("K", "N", 200, net)).not.toBe(k);
-    expect(settlementKey("K", "A", 300, net)).not.toBe(k);
+  it("differs by payer, receiver and amount", async () => {
+    const k = await settlementKey("K", "A", 200, net);
+    expect(await settlementKey("R", "A", 200, net)).not.toBe(k);
+    expect(await settlementKey("K", "N", 200, net)).not.toBe(k);
+    expect(await settlementKey("K", "A", 300, net)).not.toBe(k);
+  });
+  it("stays a fixed, API-accepted size for large groups (regression: 70 people made a 2,621-char key)", async () => {
+    const uid = (i: number) => `u${String(i).padStart(27, "0")}`; // Firebase uids are 28 chars
+    const sizes: number[] = [];
+    for (const people of [2, 70, 500]) {
+      const big: Record<string, number> = {};
+      for (let i = 0; i < people; i++) big[uid(i)] = (i % 2 ? 1 : -1) * (1234567 + i);
+      const key = await settlementKey(uid(0), uid(1), 1234567, big);
+      sizes.push(key.length);
+      expect(settlementSchema.safeParse({ from: uid(0), to: uid(1), amountMinor: 1234567, idempotencyKey: key }).success).toBe(true);
+    }
+    expect(new Set(sizes).size).toBe(1);
+    expect(sizes[0]).toBeLessThanOrEqual(160);
   });
 });

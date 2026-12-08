@@ -132,16 +132,19 @@ export function maxSettlement(net: Record<string, number>, from: string, to: str
 }
 
 /**
- * Idempotency key for recording one suggested payment: who pays whom, how much, and the balances the
- * suggestion was computed from. Everyone looking at the same suggestion gets the same key, so double
- * taps, retries and two people pressing "Mark as paid" record it once. After any payment or expense the
- * balances change, so a genuinely new payment gets a new key.
+ * Idempotency key for recording one suggested payment: who pays whom, how much, and a SHA-256 hash of
+ * the balances the suggestion was computed from. Everyone looking at the same suggestion gets the same
+ * key, so double taps, retries and two people pressing "Mark as paid" record it once. After any payment
+ * or expense the balances change, so a genuinely new payment gets a new key. Hashing keeps the key a
+ * fixed size however big the group is (Web Crypto: available in browsers and Node).
  */
-export function settlementKey(from: string, to: string, amountMinor: number, net: Record<string, number>): string {
+export async function settlementKey(from: string, to: string, amountMinor: number, net: Record<string, number>): Promise<string> {
   const state = Object.keys(net)
     .filter((k) => net[k] !== 0)
     .sort()
     .map((k) => `${k}:${net[k]}`)
     .join(",");
-  return `v1|${from}>${to}|${amountMinor}|${state}`;
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(state));
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `v2|${from}>${to}|${amountMinor}|${hex}`;
 }

@@ -25,7 +25,7 @@ export function SettlementPlan({ compact = false }: { compact?: boolean }) {
     if (!confirm(`Record that ${a} paid ${b} ${formatMoney(amountMinor, currency)}?`)) return;
     setBusy(`${from}-${to}`);
     try {
-      const idempotencyKey = settlementKey(from, to, amountMinor, net);
+      const idempotencyKey = await settlementKey(from, to, amountMinor, net);
       const r = await api<{ duplicate?: boolean }>(`/api/trips/${tripId}/settlements`, { body: { from, to, amountMinor, idempotencyKey } });
       if (r.duplicate) toast.message(`Already recorded: ${a} paid ${b}`);
       else toast.success(`Recorded: ${a} paid ${b}`);
