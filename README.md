@@ -11,7 +11,7 @@ Built solo for the **GDG IIT Patna × Hack2Skill** hackathon (7–8 Dec 2026).
 - **Live app:** https://gotripsplit.vercel.app (one click: **Try the Rajasthan demo**)
 - **One-click demo:** open the live app and press **Try the Rajasthan demo**. It creates your own private copy of the brief's sample trip (Aman, Riya, Karan; Neha joins on Day 4), so evaluators never overwrite each other.
 - **Proof page:** `/lab` (Edge-Case Lab) runs every Section 5 scenario live in the browser.
-- **Evidence:** 60 unit tests · 27 end-to-end API checks passing against the live deployment · 12/12 public checks on [`/lab`](https://gotripsplit.vercel.app/lab) · CI runs lint, type check, tests and build on every push.
+- **Evidence:** 62 unit tests · 27 end-to-end API checks passing against the live deployment · 12/12 public checks on [`/lab`](https://gotripsplit.vercel.app/lab) · CI runs lint, type check, tests and build on every push.
 
 ![Route planner](docs/screenshots/route.jpg)
 
@@ -295,7 +295,7 @@ See [`.env.example`](.env.example). No secrets are committed.
 ## Testing
 
 ```bash
-npm test            # 60 unit tests: every Section 5 scenario, the Rajasthan release test, join/leave boundaries to the millisecond, the retry contract, duplicate-payment regressions, the Gemini client
+npm test            # 62 unit tests: every Section 5 scenario, the Rajasthan release test, join/leave boundaries to the millisecond, the retry contract, duplicate-payment regressions, the Gemini client
 npm run test:e2e    # 27 end-to-end API checks against the running app + emulators
 E2E_LIVE=1 E2E_BASE_URL=https://gotripsplit.vercel.app npm run test:e2e   # the same 27 checks against the live deployment
 npm run lint
