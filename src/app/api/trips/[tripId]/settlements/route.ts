@@ -5,16 +5,16 @@ import { formatMoney } from "@/domain/money";
 import { maxSettlement, settlementKey } from "@/domain/settle";
 import { settlementSchema } from "@/lib/schemas";
 import { HttpError, parse, route } from "@/lib/server/http";
-import { expenseRef, loadTrip, logActivity, readExpenses, readMembers, tripRef } from "@/lib/server/trips";
+import { bumpLedger, expenseRef, loadTrip, logActivity, readExpenses, readMembers } from "@/lib/server/trips";
 import type { ExpenseDoc } from "@/lib/types";
 
 /**
  * Record that `from` paid `to` (a settle-up payment). Allowed on closed trips too.
- * Idempotent: the client sends a key for the suggestion it saw (who, whom, amount and the balances it
- * was computed from). The key becomes the payment's document id and is checked in the same transaction
+ * Idempotent: the client sends a key for the suggestion it saw (who, whom, amount and the trip's ledger
+ * revision, which the server advances on every expense or settlement change, so a key never repeats). The key becomes the payment's document id and is checked in the same transaction
  * that writes it, so retries and concurrent saves of one suggestion return the existing record.
- * A first-time save must come from the current balances: the server rebuilds the key from live
- * balances and refuses a mismatch as stale (someone else recorded something in between), so two views
+ * A first-time save must come from the current ledger: the server rebuilds the key from the live
+ * revision and refuses a mismatch as stale (someone else recorded something in between), so two views
  * of the same suggestion from different moments can't both be recorded. Retries of a recorded payment
  * still return it, because the existing-record check comes first.
  * As a last guard the server refuses a payment larger than `from` still owes or `to` is still owed.
@@ -41,7 +41,7 @@ export const POST = route(async ({ user, params, body }) => {
     if (!from || !to) throw new HttpError(400, "Unknown person");
     const expenses = await readExpenses(tx, db, params.tripId);
     const net = netMap(computeBalances(members, expenses));
-    if ((await settlementKey(from.id, to.id, input.amountMinor, net)) !== input.idempotencyKey) {
+    if (settlementKey(from.id, to.id, input.amountMinor, ctx.trip.ledgerRev ?? 0) !== input.idempotencyKey) {
       throw new HttpError(409, "Balances changed since this suggestion was shown (someone recorded a payment or expense). Check the updated plan and try again.", {
         stale: true,
       });
@@ -74,7 +74,7 @@ export const POST = route(async ({ user, params, body }) => {
       version: 1,
     };
     tx.create(expenseRef(db, params.tripId, id), doc);
-    tx.update(tripRef(db, params.tripId), { lastSettlementAt: now });
+    bumpLedger(tx, db, params.tripId, { lastSettlementAt: now });
     logActivity(tx, db, params.tripId, ctx.me.displayName, `recorded ${from.displayName} → ${to.displayName} ${formatMoney(input.amountMinor, ctx.trip.baseCurrency)} as paid`);
     return false;
   });

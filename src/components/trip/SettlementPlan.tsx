@@ -12,7 +12,7 @@ import { api, errorMessage } from "@/lib/client/api";
 import { useTrip } from "./TripProvider";
 
 export function SettlementPlan({ compact = false }: { compact?: boolean }) {
-  const { members, expenses, memberById, currency, tripId, tz, me } = useTrip();
+  const { members, expenses, memberById, currency, tripId, tz, me, trip } = useTrip();
   const [busy, setBusy] = useState<string | null>(null);
   const net = useMemo(() => netMap(computeBalances(members, expenses)), [members, expenses]);
   const plan = useMemo(() => settle(net), [net]);
@@ -25,7 +25,7 @@ export function SettlementPlan({ compact = false }: { compact?: boolean }) {
     if (!confirm(`Record that ${a} paid ${b} ${formatMoney(amountMinor, currency)}?`)) return;
     setBusy(`${from}-${to}`);
     try {
-      const idempotencyKey = await settlementKey(from, to, amountMinor, net);
+      const idempotencyKey = settlementKey(from, to, amountMinor, trip.ledgerRev ?? 0);
       const r = await api<{ duplicate?: boolean }>(`/api/trips/${tripId}/settlements`, { body: { from, to, amountMinor, idempotencyKey } });
       if (r.duplicate) toast.message(`Already recorded: ${a} paid ${b}`);
       else toast.success(`Recorded: ${a} paid ${b}`);

@@ -1,5 +1,5 @@
 import { generateKeyBetween } from "fractional-indexing";
-import type { DocumentReference, Firestore, Transaction } from "firebase-admin/firestore";
+import { FieldValue, type DocumentReference, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { customAlphabet } from "nanoid";
 import { checkParticipants, orderMembers } from "@/domain/eligibility";
 import { legId, reconcileLegs } from "@/domain/route";
@@ -33,6 +33,14 @@ export async function loadTrip(tx: Transaction, db: Firestore, tripId: string, u
   if (!meSnap.exists) throw new HttpError(403, "You're not a member of this trip");
   const me = { ...(meSnap.data() as MemberDoc), id: meSnap.id };
   return { trip, me, isAdmin: trip.adminUids.includes(user.uid) };
+}
+
+/**
+ * Advance the trip's ledger revision. Call in the same transaction as every write that adds, edits or
+ * deletes an expense or settlement. Settle-up keys include it, so a payment key can never repeat.
+ */
+export function bumpLedger(tx: Transaction, db: Firestore, tripId: string, extra: Record<string, unknown> = {}) {
+  tx.update(tripRef(db, tripId), { ledgerRev: FieldValue.increment(1), ...extra });
 }
 
 export function requireAdmin(ctx: TripContext) {

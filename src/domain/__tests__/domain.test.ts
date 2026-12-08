@@ -128,32 +128,23 @@ describe("settle-up payments can't be recorded twice", () => {
 });
 
 describe("settle-up idempotency key", () => {
-  const net = { A: 490000, R: -170000, K: -290000, N: -30000, Z: 0 };
-  it("is the same for everyone looking at the same suggestion (key order and zero balances don't matter)", async () => {
-    const shuffled = { Z: 0, N: -30000, K: -290000, R: -170000, A: 490000 };
-    expect(await settlementKey("K", "A", 200, shuffled)).toBe(await settlementKey("K", "A", 200, net));
+  it("is the same for everyone looking at the same suggestion at the same ledger revision", () => {
+    expect(settlementKey("K", "A", 200, 7)).toBe(settlementKey("K", "A", 200, 7));
   });
-  it("changes once balances change, so a genuine second payment gets a new key", async () => {
-    const after = { ...net, A: net.A - 200, K: net.K + 200 };
-    expect(await settlementKey("K", "A", 200, after)).not.toBe(await settlementKey("K", "A", 200, net));
+  it("changes with every ledger revision, even if balances return to an earlier state (regression)", () => {
+    // Record ₹2 (rev 7 → 8), then a ₹2 expense restores the balances (rev 8 → 9): the next ₹2 gets a new key.
+    expect(settlementKey("K", "A", 200, 9)).not.toBe(settlementKey("K", "A", 200, 7));
   });
-  it("differs by payer, receiver and amount", async () => {
-    const k = await settlementKey("K", "A", 200, net);
-    expect(await settlementKey("R", "A", 200, net)).not.toBe(k);
-    expect(await settlementKey("K", "N", 200, net)).not.toBe(k);
-    expect(await settlementKey("K", "A", 300, net)).not.toBe(k);
+  it("differs by payer, receiver and amount", () => {
+    const k = settlementKey("K", "A", 200, 7);
+    expect(settlementKey("R", "A", 200, 7)).not.toBe(k);
+    expect(settlementKey("K", "N", 200, 7)).not.toBe(k);
+    expect(settlementKey("K", "A", 300, 7)).not.toBe(k);
   });
-  it("stays a fixed, API-accepted size for large groups (regression: 70 people made a 2,621-char key)", async () => {
+  it("stays small and API-accepted for any group or ledger size", () => {
     const uid = (i: number) => `u${String(i).padStart(27, "0")}`; // Firebase uids are 28 chars
-    const sizes: number[] = [];
-    for (const people of [2, 70, 500]) {
-      const big: Record<string, number> = {};
-      for (let i = 0; i < people; i++) big[uid(i)] = (i % 2 ? 1 : -1) * (1234567 + i);
-      const key = await settlementKey(uid(0), uid(1), 1234567, big);
-      sizes.push(key.length);
-      expect(settlementSchema.safeParse({ from: uid(0), to: uid(1), amountMinor: 1234567, idempotencyKey: key }).success).toBe(true);
-    }
-    expect(new Set(sizes).size).toBe(1);
-    expect(sizes[0]).toBeLessThanOrEqual(160);
+    const key = settlementKey(uid(0), uid(1), 99999999999, 1_000_000_000);
+    expect(key.length).toBeLessThanOrEqual(100);
+    expect(settlementSchema.safeParse({ from: uid(0), to: uid(1), amountMinor: 1, idempotencyKey: key }).success).toBe(true);
   });
 });

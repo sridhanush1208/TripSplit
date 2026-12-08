@@ -20,6 +20,8 @@ export interface TripDoc {
   budgetMinor?: number | null;
   closedAt?: number | null;
   isDemo?: boolean;
+  /** Increases (server-side, in the same transaction) on every expense or settlement change. */
+  ledgerRev?: number;
   version: number;
 }
 

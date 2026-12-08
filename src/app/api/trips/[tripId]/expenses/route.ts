@@ -2,7 +2,7 @@ import { adminDb } from "@/lib/firebase/admin";
 import { formatMoney } from "@/domain/money";
 import { expenseSchema } from "@/lib/schemas";
 import { parse, route } from "@/lib/server/http";
-import { buildExpense, expenseRef, loadTrip, logActivity, newId, readMembers, requireOpen } from "@/lib/server/trips";
+import { buildExpense, bumpLedger, expenseRef, loadTrip, logActivity, newId, readMembers, requireOpen } from "@/lib/server/trips";
 import type { ExpenseDoc } from "@/lib/types";
 
 export const POST = route(async ({ user, params, body }) => {
@@ -36,6 +36,7 @@ export const POST = route(async ({ user, params, body }) => {
       version: 1,
     };
     tx.set(expenseRef(db, params.tripId, id), doc);
+    bumpLedger(tx, db, params.tripId);
     const payer = members.find((m) => m.id === input.paidBy)?.displayName ?? "Someone";
     logActivity(tx, db, params.tripId, ctx.me.displayName, `added “${input.title}” ${formatMoney(input.amountMinor, ctx.trip.baseCurrency)} paid by ${payer}`);
   });

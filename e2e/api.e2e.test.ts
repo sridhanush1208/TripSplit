@@ -265,10 +265,15 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     ]);
   });
 
-  // Settle-up keys are built exactly as the app builds them: from the balances the viewer currently sees.
+  // Settle-up keys are built exactly as the app builds them: from the trip's current ledger revision.
   const people = () => [aman, riya, karan, neha].map((u) => ({ id: u.uid }));
   const netNow = async () => netMap(computeBalances(people(), await list<Expense>(`trips/${tripId}/expenses`)));
-  const keyFor = async (from: User, to: User, amountMinor: number) => settlementKey(from.uid, to.uid, amountMinor, await netNow());
+  const ledgerRev = async () => {
+    const r = await fetch(`${FS}/trips/${tripId}`, { headers: { authorization: `Bearer ${readToken}` } });
+    const j = (await r.json()) as { fields: Record<string, FsValue> };
+    return j.fields.ledgerRev ? (decode(j.fields.ledgerRev) as number) : 0;
+  };
+  const keyFor = async (from: User, to: User, amountMinor: number) => settlementKey(from.uid, to.uid, amountMinor, await ledgerRev());
   const pay = (as: User, from: User, to: User, amountMinor: number, idempotencyKey: string) =>
     call(as, "POST", `/api/trips/${tripId}/settlements`, { from: from.uid, to: to.uid, amountMinor, idempotencyKey });
   const settlementsBy = async (u: User) => (await list<Expense>(`trips/${tripId}/expenses`)).filter((e) => e.kind === "settlement" && e.paidBy === u.uid);
@@ -337,6 +342,22 @@ describe(`Rajasthan release test (${LIVE ? "live deployment" : "live API + emula
     expect(retry.json.duplicate).toBe(true);
     expect(retry.json.id).toBe(first.json.id);
     expect(await settlementsBy(karan)).toHaveLength(5);
+  });
+
+  it("a second identical payment after balances return to an earlier state is recorded (not mistaken for a retry)", async () => {
+    expect((await call(aman, "PATCH", `/api/trips/${tripId}`, { status: "active" })).status).toBe(200);
+    const before = (await netNow())[karan.uid];
+    const firstPay = await pay(karan, karan, aman, 200, await keyFor(karan, aman, 200));
+    expect(firstPay.status).toBe(200);
+    // A new ₹2 expense (Aman pays, Karan's share) puts Karan and Aman back exactly where they were.
+    const exp = await call(aman, "POST", `/api/trips/${tripId}/expenses`, { title: "Chai", amountMinor: 200, category: "food", occurredAt: at("2026-12-06T09:00"), paidBy: aman.uid, splitType: "equal", participants: [karan.uid] });
+    expect(exp.status).toBe(200);
+    expect((await netNow())[karan.uid]).toBe(before);
+    const secondPay = await pay(karan, karan, aman, 200, await keyFor(karan, aman, 200));
+    expect(secondPay.status).toBe(200);
+    expect(secondPay.json.duplicate).toBeFalsy();
+    expect(secondPay.json.id).not.toBe(firstPay.json.id);
+    expect((await netNow())[karan.uid]).toBe(before + 200);
   });
 
   it("a settle-up payment without an idempotency key is refused", async () => {

@@ -2,7 +2,7 @@ import { adminDb } from "@/lib/firebase/admin";
 import { formatMoney } from "@/domain/money";
 import { updateExpenseSchema } from "@/lib/schemas";
 import { HttpError, parse, route } from "@/lib/server/http";
-import { buildExpense, expenseRef, loadTrip, logActivity, readMembers, requireOpen } from "@/lib/server/trips";
+import { buildExpense, bumpLedger, expenseRef, loadTrip, logActivity, readMembers, requireOpen } from "@/lib/server/trips";
 import type { ExpenseDoc } from "@/lib/types";
 import { FieldValue } from "firebase-admin/firestore";
 
@@ -40,6 +40,7 @@ export const PATCH = route(async ({ user, params, body }) => {
       updatedBy: user.uid,
       version,
     });
+    bumpLedger(tx, db, params.tripId);
     logActivity(tx, db, params.tripId, ctx.me.displayName, `edited “${input.title}” (${formatMoney(input.amountMinor, ctx.trip.baseCurrency)})`);
     return { version };
   });
@@ -58,6 +59,7 @@ export const DELETE = route(async ({ user, params }) => {
       throw new HttpError(403, "Only the person who added or paid this, or an Admin, can delete it");
     }
     tx.delete(ref);
+    bumpLedger(tx, db, params.tripId);
     logActivity(tx, db, params.tripId, ctx.me.displayName, e.kind === "settlement" ? "removed a settlement payment" : `deleted “${e.title}”`);
   });
   return { ok: true };
